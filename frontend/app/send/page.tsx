@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import AuthBrandHeader from "../../components/AuthBrandHeader";
+import FileInput from "../../components/FileInput";
 import UpgradeAction from "../../components/UpgradeAction";
 import {
   ApiError,
@@ -818,20 +819,23 @@ export default function SendPage() {
               discard the draft to upload a different file.
             </p>
           ) : intake === "file" ? (
-            <label style={{ display: "grid", gap: "0.35rem" }}>
-              Document{" "}
-              <span style={{ opacity: 0.6 }}>
-                (PDF, DOC, DOCX - max 25 MB; Word docs convert to PDF)
-              </span>
-              <input
+            <div style={{ display: "grid", gap: "0.35rem" }}>
+              <label htmlFor="document-file-input">
+                Document{" "}
+                <span style={{ opacity: 0.6 }}>
+                  (PDF, DOC, DOCX - max 25 MB; Word docs convert to PDF)
+                </span>
+              </label>
+              <FileInput
                 key="file-input"
-                style={inputStyle}
-                type="file"
+                id="document-file-input"
                 accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 required
+                buttonLabel="Choose document"
+                fileName={file?.name ?? null}
+                onChange={(f) => setFile(f)}
               />
-            </label>
+            </div>
           ) : (
             <label style={{ display: "grid", gap: "0.35rem" }}>
               Page URL{" "}

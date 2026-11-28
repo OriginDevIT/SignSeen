@@ -339,3 +339,33 @@ describe("DashboardPage premium buttons (#198)", () => {
     ).toBeTruthy();
   });
 });
+
+describe("DashboardPage branding logo picker (#199)", () => {
+  it("renders a styled picker and shows the chosen logo's name (premium)", async () => {
+    loadDashboard([], true);
+    const chooseButton = await screen.findByRole("button", {
+      name: "Choose logo",
+    });
+    expect(chooseButton).toBeTruthy();
+    expect(chooseButton).toHaveProperty("disabled", false);
+    expect(screen.getByText("No file chosen")).toBeTruthy();
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["png"], "logo.png", { type: "image/png" })],
+      },
+    });
+    expect(screen.getByText("logo.png")).toBeTruthy();
+    expect(screen.queryByText("No file chosen")).toBeNull();
+  });
+
+  it("disables the logo picker for free accounts", async () => {
+    loadDashboard([]);
+    const chooseButton = await screen.findByRole("button", {
+      name: "Choose logo",
+    });
+    expect(chooseButton).toHaveProperty("disabled", true);
+  });
+});
