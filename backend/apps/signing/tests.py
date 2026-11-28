@@ -2893,7 +2893,10 @@ def test_document_verify_stored_tampered_file_is_invalid():
     sealed = _sealed_pdf_bytes(doc_id)
     with open(doc.signed_file.path, "wb") as f:
         f.write(sealed + b" ")
-    body = _verify_stored(client, doc_id, ip="10.1.0.21").json()
+    # Unique IP: the rate-limit cache is shared across tests in one
+    # process, and 10.1.0.21 is already used by the X-Forwarded-For
+    # test above - reusing it here gets a 429 instead of the verdict.
+    body = _verify_stored(client, doc_id, ip="10.1.0.31").json()
     assert body == {"valid": False, "reason": "file_altered"}
 
 
