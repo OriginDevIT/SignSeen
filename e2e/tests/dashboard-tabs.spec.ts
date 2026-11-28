@@ -74,8 +74,11 @@ test("dashboard tabs: sent document shows in In Progress with download and delet
   const download = row.getByRole("link", { name: "Download" });
   expect(await download.getAttribute("href")).toContain("/media/originals/");
   expect(await download.getAttribute("download")).toBeTruthy();
-  // The signing link stays available on the pending row.
-  await expect(row.getByRole("button", { name: "Copy signing link" })).toBeVisible();
+  // #250: a counterparty's signing link is never shown to the sender,
+  // so the pending row has no copy-link button for this signer.
+  await expect(
+    row.getByRole("button", { name: "Copy signing link" }),
+  ).toHaveCount(0);
 
   await row.getByRole("button", { name: "Delete" }).click();
   await expect(row.getByText(/Delete this document\?/)).toBeVisible();

@@ -63,7 +63,10 @@ export async function signingLinkFromMail(
     m.Subject.startsWith("Please sign:"),
   );
   const body = await mailBody(msg.ID);
-  const match = body.match(/(https?:\/\/[^\s"'<>]*\/s\/[A-Za-z0-9-]+)/);
+  // Tokens are token_urlsafe(32): A-Za-z0-9 plus - and _ - the class
+  // must include the underscore or a link truncates at the first one
+  // and the ceremony reports no such session.
+  const match = body.match(/(https?:\/\/[^\s"'<>]*\/s\/[A-Za-z0-9_-]+)/);
   expect(match).not.toBeNull();
   const signingUrl = match![1];
   expect(signingUrl).toContain("/s/");
