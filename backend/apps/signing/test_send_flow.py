@@ -22,6 +22,7 @@ from apps.signing.tests import (
     SIG_DATA_URL,
     _auth_client,
     _make_account,
+    _session_token,
     make_pdf_bytes,
     upload_document,
     upload_draft,
@@ -358,7 +359,9 @@ def test_owner_can_delete_signed_and_expired_documents():
     sent = upload_document(client, email=account.email, title="Signed")
     assert sent.status_code == 201, sent.content
     signed_id = sent.json()["document"]["id"]
-    token = sent.json()["sessions"][0]["token"]
+    # The send response no longer carries a counterparty's token
+    # (#250); read it from the stored session to sign as them.
+    token = _session_token(sent.json()["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL},
