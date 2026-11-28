@@ -4,6 +4,7 @@ import {
   MAILPIT_URL,
   apiContext,
   mailBody,
+  signingLinkFromMail,
   waitForMail,
 } from "./helpers";
 
@@ -91,9 +92,10 @@ test("send flow: anonymous upload -> place a field -> review -> send, no email b
   // --- Step 3: Send - sessions created, invite emailed ------------------
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
-  expect(signingUrl).toContain("/s/");
-  await expect(page.locator("svg").first()).toBeVisible(); // QR code
+  // #250: no link or QR on the confirmation for a counterparty.
+  await expect(page.locator("code")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+  await signingLinkFromMail(signerEmail);
 
   const sentRes = await api.get(`/api/documents/${draftId}/`);
   expect((await sentRes.json()).status).toBe("pending");

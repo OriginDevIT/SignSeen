@@ -121,7 +121,10 @@ export interface SessionInfo {
   photo_required: boolean;
   /** The sender's email, so the ceremony can name who required it. */
   sender_email: string;
-  token: string;
+  /** The session token and signing URL are bearer credentials
+   * (#250): the API returns them only for the sender-as-signer
+   * session, once usable - null for every other session. */
+  token: string | null;
   signer_name: string;
   signer_email: string;
   status: string;
@@ -132,7 +135,7 @@ export interface SessionInfo {
   branding: SessionBranding;
   expires_at: string;
   created_at: string;
-  signing_url: string;
+  signing_url: string | null;
   /** This signer's assigned fields (#13); empty for simple documents. */
   fields: DocumentFieldInfo[];
   /** Fields other signers already completed on this document (#105),

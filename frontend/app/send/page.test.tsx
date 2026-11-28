@@ -942,3 +942,79 @@ describe("SendPage upgrade notices (#151)", () => {
     }
   });
 });
+
+describe("SendPage confirmation signing links (#250)", () => {
+  async function toConfirmation(sessions: unknown[]) {
+    vi.mocked(uploadDocument).mockResolvedValue(DRAFT_DOC as never);
+    vi.mocked(getDocumentFields).mockResolvedValue({
+      page_count: 1,
+      fields: [],
+    });
+    vi.mocked(sendDocument).mockResolvedValue({
+      document: { ...DRAFT_DOC, status: "pending" },
+      sessions,
+    } as never);
+    await renderAnonymous();
+    fillStep1();
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+    await waitFor(() =>
+      expect(
+        screen.getByText("Step 2 of 3 - Place fields (optional)"),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Skip - no fields needed, continue to review",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Step 3 of 3 - Review & send")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send document" }));
+    await waitFor(() =>
+      expect(screen.getByText("Ready to sign")).toBeTruthy(),
+    );
+  }
+
+  it("shows no QR or link for a counterparty-only send", async () => {
+    await toConfirmation([
+      { ...SENT_SESSION, signing_url: null, token: null },
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Copy link" }),
+    ).toBeNull();
+    expect(screen.queryByText(/tok-s/)).toBeNull();
+    expect(
+      screen.getByText("Signing link sent to this signer by email."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Your signer was emailed their signing link/),
+    ).toBeTruthy();
+  });
+
+  it("shows the QR and link only for the sender's own session", async () => {
+    const own = {
+      ...SENT_SESSION,
+      signer_email: "sender@example.com",
+      signer_name: "Sender",
+    };
+    const other = {
+      ...SENT_SESSION,
+      id: "sess-2",
+      order: 1,
+      signer_email: "jane@example.com",
+      signing_url: null,
+      token: null,
+    };
+    await toConfirmation([other, own]);
+    expect(
+      screen.getByRole("button", { name: "Copy link" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("http://localhost:3000/s/tok-s"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Signing link sent to this signer by email."),
+    ).toBeTruthy();
+  });
+});

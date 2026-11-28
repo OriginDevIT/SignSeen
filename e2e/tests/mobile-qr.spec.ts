@@ -42,6 +42,9 @@ test("QR on the /send confirmation fits a 360px phone", async ({
     .fill(`E2E QR ${id}`);
   await page.getByPlaceholder("you@example.com").first().fill("sender@example.com");
   await page.getByPlaceholder("jane@example.com").fill(`e2e-qr-signer-${id}@example.com`);
+  // The confirmation's QR is the sender's own link (#250): include
+  // the sender as a signer so a QR renders at all.
+  await page.getByRole("checkbox", { name: /Send to me/ }).check();
   await page.locator('input[type="file"]').setInputFiles(samplePdf());
   await page.getByRole("button", { name: "Continue to place fields" }).click();
   await expect(page.getByText(/Step 2 of 3/)).toBeVisible();
@@ -86,6 +89,9 @@ test("QR in the dashboard signing-link panel fits a 360px phone", async ({
     .getByPlaceholder("e.g. Contractor Agreement")
     .fill(`E2E QR Dash ${id}`);
   await page.getByPlaceholder("jane@example.com").fill(`e2e-qr-dash-signer-${id}@example.com`);
+  // The dashboard panel shows the sender's own link (#250): include
+  // the sender as a signer so a panel renders at all.
+  await page.getByRole("checkbox", { name: /Send to me/ }).check();
   await page.locator('input[type="file"]').setInputFiles(samplePdf());
   await page.getByRole("button", { name: "Continue to place fields" }).click();
   await expect(page.getByText(/Step 2 of 3/)).toBeVisible();

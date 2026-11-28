@@ -1,4 +1,4 @@
-import { expect, request, devices, type Browser, type Page } from "@playwright/test";
+import { test, expect, request, devices, type Browser, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { samplePdf, samplePhoto, drawSignature } from "./fixtures";
@@ -44,7 +44,28 @@ export async function createSigningLink(
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
+  // The confirmation no longer shows a counterparty's link (#250):
+  // the signing link reaches the signer by email only, so read it
+  // from the invite in Mailpit like a real signer would.
+  return signingLinkFromMail(opts.signerEmail);
+}
+
+// Read a signer's invite link from Mailpit: the signing link is a
+// bearer token (#250), so the product no longer exposes a
+// counterparty's link on the confirmation page - the inbox is the
+// only channel. Skips the caller when Mailpit is not configured
+// (the happy-path spec uses the same convention).
+export async function signingLinkFromMail(
+  signerEmail: string,
+): Promise<{ signingUrl: string; token: string }> {
+  test.skip(!MAILPIT_URL, "needs the compose test stack's Mailpit");
+  const msg = await waitForMail(`to:${signerEmail}`, (m) =>
+    m.Subject.startsWith("Please sign:"),
+  );
+  const body = await mailBody(msg.ID);
+  const match = body.match(/(https?:\/\/[^\s"'<>]*\/s\/[A-Za-z0-9-]+)/);
+  expect(match).not.toBeNull();
+  const signingUrl = match![1];
   expect(signingUrl).toContain("/s/");
   const token = signingUrl.split("/s/")[1].split(/[?#]/)[0];
   return { signingUrl, token };

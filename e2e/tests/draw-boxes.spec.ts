@@ -1,5 +1,6 @@
 import { test, expect, request } from "@playwright/test";
 import { samplePdf, runId, drawSignature } from "./fixtures";
+import { signingLinkFromMail } from "./helpers";
 
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 
@@ -81,8 +82,8 @@ test("draw a box, seal it, and verify the sealed document", async ({
   await expect(page.getByText(/1 field/)).toBeVisible();
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
-  expect(signingUrl).toContain("/s/");
+  // #250: the link reaches the signer by email only now.
+  const { signingUrl } = await signingLinkFromMail(signerEmail);
   const token = signingUrl.split("/s/")[1].split(/[?#]/)[0];
 
   // --- Sign the drawn field, then seal ----------------------------------

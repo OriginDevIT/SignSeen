@@ -77,6 +77,14 @@ def upload_document(client, title="Contract", email="sender@example.com", signer
     )
 
 
+def _session_token(session_id):
+    """The stored session token, for tests driving the ceremony as
+    the signer. The send response no longer carries a counterparty's
+    token (#250), so tests read it from the stored session instead.
+    """
+    return str(SigningSession.objects.get(pk=session_id).token)
+
+
 @pytest.mark.django_db
 def test_upload_document_creates_draft():
     # Step 1 (#89): the upload creates a draft - no sessions, no
@@ -259,7 +267,7 @@ def test_full_ceremony_signs_seals_and_verifies():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
 
     response = client.post(
         f"/api/sessions/{token}/sign/",
@@ -300,7 +308,7 @@ def test_signed_session_reports_signed_at_on_document():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
 
     # Pending: no signed time yet.
     detail = client.get(f"/api/documents/{doc_id}/").json()
@@ -333,7 +341,7 @@ def _seal_document(client, signer_name=None, signer_email="jane@example.com"):
         client, signers=[{"name": signer_name or "", "email": signer_email}]
     ).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -432,7 +440,7 @@ def test_double_sign_is_rejected():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     payload = {"signature": SIG_DATA_URL}
     assert client.post(f"/api/sessions/{token}/sign/", payload, format="json").status_code == 200
     second = client.post(f"/api/sessions/{token}/sign/", payload, format="json")
@@ -444,7 +452,7 @@ def test_expired_session_cannot_sign():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     session = SigningSession.objects.get(token=token)
     session.expires_at = timezone.now() - timedelta(seconds=1)
     session.save()
@@ -460,7 +468,7 @@ def test_tampered_chain_is_detected():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     client.post(
         f"/api/sessions/{token}/sign/", {"signature": SIG_DATA_URL}, format="json"
     )
@@ -483,7 +491,7 @@ def test_sign_requires_a_signature_image():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     response = client.post(f"/api/sessions/{token}/sign/", {}, format="json")
     assert response.status_code == 400
 
@@ -496,7 +504,7 @@ def test_sign_captures_signer_email():
     client = APIClient()
     sent = upload_document(client, signers=[{"name": "", "email": "old@example.com"}]).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "signer_email": "jane@example.com"},
@@ -512,7 +520,7 @@ def test_session_document_serves_pdf_to_token_holder():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     response = client.get(f"/api/sessions/{token}/document/")
     assert response.status_code == 200
     assert response["Content-Type"] == "application/pdf"
@@ -730,7 +738,7 @@ def test_normalize_photo_applies_exif_orientation():
 def _sign_with_photo(client, photo_bytes, consent=True, device_info=None):
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     payload = {
         "signature": SIG_DATA_URL,
         "photo": "data:image/jpeg;base64,"
@@ -817,7 +825,7 @@ def _photo_required_doc(client, email="sender@example.com"):
     doc_id = _upload_with_photo_flag(client, email)
     sent = client.post(f"/api/documents/{doc_id}/send/", {}, format="json")
     assert sent.status_code == 201, sent.json()
-    return doc_id, sent.json()["sessions"][0]["token"]
+    return doc_id, _session_token(sent.json()["sessions"][0]["id"])
 
 
 def _upload_with_photo_flag(client, email):
@@ -910,7 +918,7 @@ def test_photo_required_defaults_off_and_session_exposes_it():
     assert response.json()["document"]["photo_required"] is False
 
     doc_id = response.json()["document"]["id"]
-    token = response.json()["sessions"][0]["token"]
+    token = _session_token(response.json()["sessions"][0]["id"])
     session = client.get(f"/api/sessions/{token}/").json()
     assert session["photo_required"] is False
     assert session["sender_email"] == "sender@example.com"
@@ -940,7 +948,7 @@ def test_submit_without_photo_ok_when_optional():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert _submit(token, client, with_photo=False).status_code == 200
     assert Document.objects.get(pk=doc_id).status == "signed"
 
@@ -961,7 +969,7 @@ def test_photo_required_applies_to_every_signer():
         photo_required=True,
     ).json()
     doc_id = sent["document"]["id"]
-    tokens = [s["token"] for s in sent["sessions"]]
+    tokens = [_session_token(s["id"]) for s in sent["sessions"]]
 
     for token in tokens:
         assert _submit(token, premium, with_photo=False).status_code == 400
@@ -974,7 +982,7 @@ def test_sealed_pdf_carries_free_tier_watermark():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -997,7 +1005,7 @@ def test_e2e_sealed_page_renders_only_with_fixtures_enabled():
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
     # The send creates the session; no separate session call needed.
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     url = f"/api/e2e/sealed/{doc_id}/page/1.png"
     # Unsealed: 404 even with the flag on.
     with override_settings(ENABLE_E2E_FIXTURES=True):
@@ -1030,7 +1038,7 @@ def test_cleanup_expired_marks_stale_sessions():
         signers=[{"name": "Old", "email": "old@example.com"}],
     ).json()
     stale_doc_id = stale_sent["document"]["id"]
-    stale_token = stale_sent["sessions"][0]["token"]
+    stale_token = _session_token(stale_sent["sessions"][0]["id"])
     fresh_sent = upload_document(
         client,
         title="Fresh",
@@ -1038,7 +1046,7 @@ def test_cleanup_expired_marks_stale_sessions():
         signers=[{"name": "New", "email": "new@example.com"}],
     ).json()
     fresh_doc_id = fresh_sent["document"]["id"]
-    fresh_token = fresh_sent["sessions"][0]["token"]
+    fresh_token = _session_token(fresh_sent["sessions"][0]["id"])
     stale = SigningSession.objects.get(token=stale_token)
     stale.expires_at = timezone.now() - timedelta(seconds=1)
     stale.save(update_fields=["expires_at"])
@@ -1117,7 +1125,7 @@ def test_signed_document_frees_the_pending_slot():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -1222,7 +1230,7 @@ def test_free_document_is_watermarked_premium_is_not():
     client = _auth_client(account)
     sent = upload_document(client, email=account.email).json()
     pro_doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -1242,7 +1250,7 @@ def test_sealed_email_goes_to_sender_and_signer():
     client = APIClient()
     sent = upload_document(client, email="sender@example.com").json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {
@@ -1316,7 +1324,7 @@ def test_signer_archive_shows_documents_they_signed():
     sender = APIClient()
     sent = upload_document(sender, email="sender2@example.com", signers=[{"name": "Sig", "email": "sig@example.com"}]).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert sender.post(
         f"/api/sessions/{token}/sign/",
         {
@@ -1364,7 +1372,7 @@ def test_signer_endpoints_ignore_stale_sender_token():
     anon = APIClient()
     sent = upload_document(anon).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
 
     stale = _stale_client()
     session = stale.get(f"/api/sessions/{token}/")
@@ -1417,7 +1425,7 @@ def test_anonymous_upload_with_stale_token_degrades_to_anonymous():
 def _sign_document(client, email="sender@example.com"):
     sent = upload_document(client, email=email).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -1475,7 +1483,7 @@ def test_signer_email_rejected_before_signing_and_when_invalid():
     client = APIClient()
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     pending = client.post(
         f"/api/sessions/{token}/signer-email/",
         {"email": "jane@example.com"},
@@ -1517,7 +1525,7 @@ def test_session_payload_exposes_owner_branding():
     client = _auth_client(account)
     sent = upload_document(client, email=account.email).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     body = APIClient().get(f"/api/sessions/{token}/").json()
     assert body["branding"] == {"name": "Acme Legal", "color": "#123abc", "logo": None}
 
@@ -1527,7 +1535,7 @@ def test_session_payload_branding_empty_for_anonymous_and_unbranded():
     anon = APIClient()
     sent = upload_document(anon).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     body = APIClient().get(f"/api/sessions/{token}/").json()
     assert body["branding"] == {"name": "", "color": "", "logo": None}
 
@@ -1536,7 +1544,7 @@ def test_session_payload_branding_empty_for_anonymous_and_unbranded():
     client = _auth_client(account)
     sent = upload_document(client, email=account.email).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     body = APIClient().get(f"/api/sessions/{token}/").json()
     assert body["branding"] == {"name": "", "color": "", "logo": None}
 
@@ -1581,7 +1589,7 @@ def test_sealed_email_opens_with_brand_name():
     client = _auth_client(account)
     sent = upload_document(client, email=account.email).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -1602,7 +1610,7 @@ def test_sealed_email_opens_with_brand_name():
 def _owned_session(account_client, email):
     sent = upload_document(account_client, email=email).json()
     doc_id = sent["document"]["id"]
-    token = sent["sessions"][0]["token"]
+    token = _session_token(sent["sessions"][0]["id"])
     return doc_id, token
 
 
@@ -1703,14 +1711,38 @@ def _owned_doc_with_session(account):
 
 
 @pytest.mark.django_db
-def test_dashboard_includes_signing_url_for_pending_owned_document():
+def test_dashboard_hides_counterparty_signing_url():
+    # #250: the sender never sees a counterparty's signing link -
+    # the dashboard payload carries no signing URL for a document
+    # whose only pending session belongs to someone else.
     account = _make_account(email="dash@example.com")
     client, doc_id, session = _owned_doc_with_session(account)
     body = client.get("/api/documents/mine/").json()
     (doc,) = body["documents"]
     assert doc["id"] == doc_id
-    assert doc["signing_url"] == session["signing_url"]
-    assert doc["signing_url"].endswith(f"/s/{session['token']}")
+    assert doc["signing_url"] is None
+    assert session["signing_url"] is None
+    assert session["token"] is None
+
+
+@pytest.mark.django_db
+def test_dashboard_includes_sender_signing_url():
+    # #250: the sender-as-signer session's link IS exposed - the
+    # sender sees their own signing link on the dashboard.
+    account = _make_account(email="dash-self@example.com")
+    client = _auth_client(account)
+    sent = upload_document(
+        client,
+        email=account.email,
+        signers=[
+            {"name": "Jane", "email": "jane@example.com"},
+            {"name": "Owner", "email": account.email},
+        ],
+    ).json()
+    own = [s for s in sent["sessions"] if s["signer_email"] == account.email][0]
+    assert own["signing_url"].endswith(f"/s/{own['token']}")
+    (doc,) = client.get("/api/documents/mine/").json()["documents"]
+    assert doc["signing_url"] == own["signing_url"]
 
 
 @pytest.mark.django_db
@@ -1734,8 +1766,11 @@ def test_dashboard_signing_url_is_null_without_usable_session():
     # Session already signed.
     account3 = _make_account(email="signed3@example.com")
     client3, _, session3 = _owned_doc_with_session(account3)
+    # The send response no longer carries a counterparty's token
+    # (#250), so sign with the token from the stored session.
+    token3 = str(SigningSession.objects.get(pk=session3["id"]).token)
     assert APIClient().post(
-        f"/api/sessions/{session3['token']}/sign/",
+        f"/api/sessions/{token3}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
         format="json",
     ).status_code == 200
@@ -1744,15 +1779,16 @@ def test_dashboard_signing_url_is_null_without_usable_session():
 
 
 @pytest.mark.django_db
-def test_document_view_exposes_signing_url_only_to_owner():
+def test_document_view_hides_counterparty_signing_url():
     account = _make_account(email="viewer@example.com")
     client, doc_id, session = _owned_doc_with_session(account)
-    token = session["token"]
+    token = str(SigningSession.objects.get(pk=session["id"]).token)
 
-    # Owner: signing_url present and pointing at the session token.
+    # Owner: no signing URL for a counterparty's session (#250),
+    # and the token leaks nowhere in the payload.
     owner_body = client.get(f"/api/documents/{doc_id}/").json()
-    assert owner_body["signing_url"] == session["signing_url"]
-    assert owner_body["signing_url"].endswith(f"/s/{token}")
+    assert owner_body["signing_url"] is None
+    assert token not in json.dumps(owner_body)
 
     # Anonymous: no signing URL field, and the token leaks nowhere.
     anon_response = APIClient().get(f"/api/documents/{doc_id}/")
@@ -1769,6 +1805,97 @@ def test_document_view_exposes_signing_url_only_to_owner():
     other = _auth_client(_make_account(email="other@example.com"))
     other_body = other.get(f"/api/documents/{doc_id}/").json()
     assert "signing_url" not in other_body
+
+
+@pytest.mark.django_db
+def test_document_view_exposes_sender_signing_url():
+    # #250: the owner-as-signer session's link IS exposed on the
+    # document view.
+    account = _make_account(email="viewer-self@example.com")
+    client = _auth_client(account)
+    sent = upload_document(
+        client,
+        email=account.email,
+        signers=[
+            {"name": "Jane", "email": "jane@example.com"},
+            {"name": "Owner", "email": account.email},
+        ],
+    ).json()
+    own = [s for s in sent["sessions"] if s["signer_email"] == account.email][0]
+    owner_body = client.get(f"/api/documents/{sent['document']['id']}/").json()
+    assert owner_body["signing_url"] == own["signing_url"]
+    assert owner_body["signing_url"].endswith(f"/s/{own['token']}")
+
+# Issue #250: a signing link is a bearer token, so it is only ever
+# exposed for the sender-as-signer session. The sender never sees a
+# counterparty's link, QR code, or token - in the send response, on
+# the dashboard, or on the document view.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_send_response_hides_counterparty_signing_link():
+    client = APIClient()
+    sent = upload_document(client).json()
+    (session,) = sent["sessions"]
+    assert session["signer_email"] == "jane@example.com"
+    assert session["signing_url"] is None
+    assert session["token"] is None
+    assert sent["document"]["signing_url"] is None
+
+
+@pytest.mark.django_db
+def test_send_response_shows_sender_as_signer_link():
+    # Parallel mode, sender included: the sender's own session
+    # carries its link and token; the counterparty's carries neither.
+    client = APIClient()
+    sent = upload_document(
+        client,
+        signers=[
+            {"name": "Jane", "email": "jane@example.com"},
+            {"name": "Sender", "email": "sender@example.com"},
+        ],
+    ).json()
+    by_email = {s["signer_email"]: s for s in sent["sessions"]}
+    assert by_email["jane@example.com"]["signing_url"] is None
+    assert by_email["jane@example.com"]["token"] is None
+    own = by_email["sender@example.com"]
+    assert own["signing_url"].endswith(f"/s/{own['token']}")
+
+
+@pytest.mark.django_db
+def test_sequential_sender_link_hidden_until_turn():
+    account = _make_account(email="seq250@example.com", tier=Account.Tier.PREMIUM)
+    client = _auth_client(account)
+    sent = upload_document(
+        client,
+        email=account.email,
+        signers=[
+            {"name": "Counter", "email": "counter@example.com"},
+            {"name": "Owner", "email": account.email},
+        ],
+    ).json()
+    doc_id = sent["document"]["id"]
+    by_email = {s["signer_email"]: s for s in sent["sessions"]}
+    # The sender signs last; before the first signer signs, no link
+    # is exposed anywhere - not in the send response, not on the
+    # dashboard.
+    assert by_email["counter@example.com"]["signing_url"] is None
+    assert by_email[account.email]["signing_url"] is None
+    (doc,) = client.get("/api/documents/mine/").json()["documents"]
+    assert doc["id"] == doc_id
+    assert doc["signing_url"] is None
+
+    # The counterparty signs; the sender's session activates and its
+    # link appears on the dashboard.
+    counter_token = _session_token(by_email["counter@example.com"]["id"])
+    assert _sign(counter_token, client).status_code == 200
+    (doc,) = client.get("/api/documents/mine/").json()["documents"]
+    own = by_email[account.email]
+    assert doc["signing_url"].endswith(
+        f"/s/{_session_token(own['id'])}"
+    )
+
 
 # ---------------------------------------------------------------------------
 # Multi-signer flow (premium, strictly sequential): the document seals
@@ -1787,7 +1914,7 @@ def _premium_multi_doc(names=("Signer One", "Signer Two", "Signer Three")):
     ]
     sent = upload_document(client, email=account.email, signers=signers).json()
     doc_id = sent["document"]["id"]
-    tokens = [s["token"] for s in sent["sessions"]]
+    tokens = [_session_token(s["id"]) for s in sent["sessions"]]
     return client, doc_id, tokens
 
 
@@ -2034,6 +2161,10 @@ def _premium_fields_setup(mode="sequential"):
     body = resp.json()
     doc_id = body["document"]["id"]
     alice, bob = body["sessions"]
+    # The send response no longer carries counterparty tokens (#250);
+    # resolve them from the stored sessions for the test signers.
+    alice = {**alice, "token": _session_token(alice["id"])}
+    bob = {**bob, "token": _session_token(bob["id"])}
     return client, doc_id, alice, bob
 
 
@@ -3309,7 +3440,7 @@ def test_certificate_marks_sender_signer_as_document_originator():
     sent = upload_document(client, email=account.email, signers=signers).json()
     doc_id = sent["document"]["id"]
     for s in sent["sessions"]:
-        assert _sign(s["token"]).status_code == 200
+        assert _sign(_session_token(s["id"])).status_code == 200
 
     doc = Document.objects.get(pk=doc_id)
     assert doc.status == Document.Status.SIGNED

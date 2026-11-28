@@ -49,6 +49,19 @@ def build_signing_url(token: str) -> str:
     return f"{base}/s/{token}"
 
 
+def _is_sender_session(session) -> bool:
+    """True when the session's signer is the document's sender.
+
+    Signing links are bearer tokens (#250): a link is only ever
+    exposed for the sender-as-signer session, so the sender never
+    sees a counterparty's link, QR code, or token. Emails are
+    compared case-insensitively.
+    """
+    sender = (session.document.sender_email or "").strip().lower()
+    signer = (session.signer_email or "").strip().lower()
+    return bool(sender) and signer == sender
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     sessions = SessionSummarySerializer(many=True, read_only=True)
     signing_url = serializers.SerializerMethodField()
@@ -94,14 +107,16 @@ class DocumentSerializer(serializers.ModelSerializer):
         return None
 
     def get_signing_url(self, obj) -> str | None:
-        """The active session's signing URL - for the document's owner only.
+        """The sender-as-signer session's signing URL - for the
+        document's owner only.
 
         The signing token is a credential: it is exposed only when the
         serializer context carries an authenticated request whose user
-        owns this document. Serializations without a request context
-        (upload / seal responses) and non-owner requesters get None,
-        and the value is None whenever no pending, unexpired session
-        exists.
+        owns this document, and only for the session whose signer is
+        the sender (#250) - the sender never sees a counterparty's
+        link. Serializations without a request context (upload / seal
+        responses) and non-owner requesters get None, and the value is
+        None whenever no usable sender session exists.
         """
         request = self.context.get("request")
         user = getattr(request, "user", None) if request is not None else None
@@ -110,12 +125,17 @@ class DocumentSerializer(serializers.ModelSerializer):
         if obj.owner_id != user.pk:
             return None
         for session in obj.sessions.all():
-            if session.is_usable():
+            if session.is_usable() and _is_sender_session(session):
                 return build_signing_url(session.token)
         return None
 
 
 class SigningSessionSerializer(serializers.ModelSerializer):
+    # The token is the bearer credential behind the signing URL
+    # (#250): it is exposed only for the sender-as-signer session,
+    # like the URL itself - the raw token would let anyone rebuild
+    # the link, so leaving it exposed would defeat the gate.
+    token = serializers.SerializerMethodField()
     signing_url = serializers.SerializerMethodField()
     usable = serializers.SerializerMethodField()
     waiting = serializers.SerializerMethodField()
@@ -170,8 +190,23 @@ class SigningSessionSerializer(serializers.ModelSerializer):
         ).exclude(session=obj)
         return DocumentFieldSerializer(others, many=True).data
 
-    def get_signing_url(self, obj) -> str:
-        return build_signing_url(obj.token)
+    def get_token(self, obj) -> str | None:
+        # Only the sender-as-signer session's token is ever exposed,
+        # and only once it is usable (#250) - a counterparty's token
+        # is the credential itself, and a waiting sequential session's
+        # link must not show before its turn.
+        if _is_sender_session(obj) and obj.is_usable():
+            return str(obj.token)
+        return None
+
+    def get_signing_url(self, obj) -> str | None:
+        # Only the sender-as-signer session's link is ever exposed,
+        # and only once it is usable (#250); other sessions serialize
+        # with null here. The ceremony page falls back to its own URL
+        # when this is null.
+        if _is_sender_session(obj) and obj.is_usable():
+            return build_signing_url(obj.token)
+        return None
 
     def get_usable(self, obj) -> bool:
         return obj.is_usable()
