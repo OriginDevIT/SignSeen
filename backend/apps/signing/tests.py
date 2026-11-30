@@ -3085,7 +3085,7 @@ def _seal_two_signer_document(client):
     doc_id = sent["document"]["id"]
     for session in sent["sessions"]:
         response = client.post(
-            f"/api/sessions/{session['token']}/sign/",
+            f"/api/sessions/{_session_token(session['id'])}/sign/",
             {"signature": SIG_DATA_URL, "device_info": {}},
             format="json",
         )
@@ -3189,7 +3189,7 @@ def test_verify_resealed_pdf_is_valid():
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
     assert sent.status_code == 201
-    token_b = sent.json()["sessions"][0]["token"]
+    token_b = _session_token(sent.json()["sessions"][0]["id"])
     signed = client.post(
         f"/api/sessions/{token_b}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
@@ -3312,7 +3312,7 @@ def test_verify_huge_pdf_is_fast():
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
     assert sent.status_code == 201
-    token = sent.json()["sessions"][0]["token"]
+    token = _session_token(sent.json()["sessions"][0]["id"])
     signed = client.post(
         f"/api/sessions/{token}/sign/",
         {"signature": SIG_DATA_URL, "device_info": {}},
