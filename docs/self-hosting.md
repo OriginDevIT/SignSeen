@@ -2,8 +2,10 @@
 
 SignSeen is AGPL-3.0 open source. This guide runs the production stack -
 Django API behind **gunicorn**, the Next.js app as a **production build**,
-Postgres, and Caddy for automatic HTTPS - on one Linux host with Docker.
-It is the same shape as the hosted deployment at getsignseen.com.
+Postgres, Redis (shared cache for the verify rate limiter and the
+login-failure counter), and Caddy for automatic HTTPS - on one Linux host
+with Docker. It is the same shape as the hosted deployment at
+getsignseen.com.
 
 > The base `docker-compose.yml` is a **development** stack (Django's dev
 > server, Next dev mode, a throwaway secret). Never expose it to the
