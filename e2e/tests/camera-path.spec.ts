@@ -1,5 +1,6 @@
 import { test, expect, devices } from "@playwright/test";
 import { samplePdf, runId, shot, drawSignature } from "./fixtures";
+import { signingLinkFromMail } from "./helpers";
 
 // Issue #34: the happy-path spec supplies the witness photo through the
 // fallback file input, so a regression in WitnessCamera - the real
@@ -30,8 +31,10 @@ test("camera path: sign with a live-captured witness photo", async ({
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
-  expect(signingUrl).toContain("/s/");
+  // #250: the link reaches the signer by email only now.
+  const { signingUrl } = await signingLinkFromMail(
+    `e2e-camera-signer-${id}@example.com`,
+  );
 
   // --- Signer (mobile emulation, camera permission granted) ---------------
   const signerContext = await browser.newContext({

@@ -1,7 +1,7 @@
 import { test, expect, request } from "@playwright/test";
 import path from "node:path";
 import { runId, shot } from "./fixtures";
-import { API_URL, createSigningLink, sealCeremony } from "./helpers";
+import { API_URL, createSigningLink, sealCeremony, signingLinkFromMail } from "./helpers";
 
 // Manual test script §C: the /send form takes more than PDFs. A DOCX
 // must convert (LibreOffice in the API image) and a web page must
@@ -28,7 +28,10 @@ test("docx intake: converts, renders as PDF, seals", async ({
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
+  // #250: the link reaches the signer by email only now.
+  const { signingUrl } = await signingLinkFromMail(
+    `e2e-intake-signer-${id}@example.com`,
+  );
   await shot(page, "11-docx-link.png");
 
   // The served document is the converted PDF, not the uploaded DOCX.
@@ -74,7 +77,10 @@ test("web page intake: renders the page to PDF, seals", async ({
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
+  // #250: the link reaches the signer by email only now.
+  const { signingUrl } = await signingLinkFromMail(
+    `e2e-intake-signer-${id}@example.com`,
+  );
   await shot(page, "12-webpage-link.png");
 
   const api = await request.newContext({ baseURL: API_URL });

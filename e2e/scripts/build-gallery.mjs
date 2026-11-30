@@ -16,7 +16,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 const OUT = path.join(ROOT, "gallery");
 const SHOT_CAPTIONS = {
-  "01-send-link-qr.png": "Sending link + QR: QR renders, link copies, no layout breakage",
+  "01-send-confirmation.png": "Send confirmation: no signing link or QR for a counterparty - the signer signs from their emailed link",
   "02-signer-intro.png": "Signer intro: title shown, View document link present",
   "03-signature-drawn.png": "Drawn signature: ink follows the stroke, pad usable",
   "04-photo-step.png": "Photo step: consent gate, preview shown before submit",

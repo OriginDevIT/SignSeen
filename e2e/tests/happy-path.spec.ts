@@ -1,6 +1,6 @@
 import { test, expect, devices, request } from "@playwright/test";
 import { samplePdf, samplePhoto, runId, shot, drawSignature } from "./fixtures";
-import { recordGalleryDoc } from "./helpers";
+import { recordGalleryDoc, signingLinkFromMail } from "./helpers";
 
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 const MAILPIT_URL = process.env.E2E_MAILPIT_URL; // optional, compose test stack only
@@ -37,10 +37,12 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   await page.getByRole("button", { name: "Send document" }).click();
 
   await expect(page.getByText("Ready to sign")).toBeVisible();
-  const signingUrl = (await page.locator("code").first().innerText()).trim();
-  expect(signingUrl).toContain("/s/");
-  await expect(page.locator("svg").first()).toBeVisible(); // QR code
-  await shot(page, "01-send-link-qr.png");
+  // #250: the confirmation shows no link or QR for a counterparty -
+  // the signer signs from the link in their email.
+  await expect(page.locator("code")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+  await shot(page, "01-send-confirmation.png");
+  const { signingUrl } = await signingLinkFromMail(signerEmail);
 
   // --- Signer (mobile emulation) ----------------------------------------
   const signerContext = await browser.newContext({ ...devices["Pixel 7"] });

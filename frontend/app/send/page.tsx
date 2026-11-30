@@ -400,6 +400,7 @@ export default function SendPage() {
   };
 
   const copyLink = async (sess: SessionInfo) => {
+    if (!sess.signing_url) return;
     await navigator.clipboard.writeText(sess.signing_url);
     setCopiedId(sess.id);
     setTimeout(() => setCopiedId(null), 2000);
@@ -1091,7 +1092,12 @@ export default function SendPage() {
                 ? draft?.signing_mode === "parallel"
                   ? "Signers can sign in any order - the document seals when everyone has signed."
                   : "Signers sign in order - each link activates after the previous signer has signed, and the document seals at the final signature."
-                : "On a phone? Open the link directly. On a computer? Scan the QR code with your phone."}
+                : // A signing link is shown only for the sender's own
+                // session (#250); other signers sign from the link
+                // in their email, so there is no QR to scan here.
+                sessions[0].signing_url
+                  ? "On a phone? Open the link directly. On a computer? Scan the QR code with your phone."
+                  : "Your signer was emailed their signing link - they can open it on their phone or computer."}
             </p>
           </div>
           {sessions.map((sess) => (
@@ -1111,63 +1117,74 @@ export default function SendPage() {
                 Signer {sess.order + 1}
                 {sess.signer_name ? ` - ${sess.signer_name}` : ""}
               </div>
-              <div
-                style={{
-                  background: "#fff",
-                  padding: 12,
-                  borderRadius: 8,
-                  border: "1px solid #e5e7eb",
-                  // Fixed-size QR overflows narrow phones; the SVG scales
-                  // down with the viewport instead (#47).
-                  width: "min(184px, 72vw)",
-                  boxSizing: "border-box",
-                }}
-              >
-                <QRCodeSVG
-                  value={sess.signing_url}
-                  size={160}
-                  style={{ width: "100%", height: "auto", display: "block" }}
-                />
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.5rem",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  background: "#f9fafb",
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 8,
-                  padding: "0.75rem",
-                  width: "100%",
-                  boxSizing: "border-box",
-                }}
-              >
-                <code
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    overflowWrap: "anywhere",
-                    fontSize: "0.85rem",
-                    textAlign: "left",
-                  }}
-                >
-                  {sess.signing_url}
-                </code>
-                <button
-                  onClick={() => copyLink(sess)}
-                  style={{
-                    padding: "0.5rem 0.9rem",
-                    borderRadius: 8,
-                    border: "1px solid #d1d5db",
-                    background: "#fff",
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {copiedId === sess.id ? "Copied!" : "Copy link"}
-                </button>
-              </div>
+              {/* A signing link and QR are shown only for the
+              sender's own session (#250). Other signers' cards
+              show status only - their link reaches them by email. */}
+              {sess.signing_url ? (
+                <>
+                  <div
+                    style={{
+                      background: "#fff",
+                      padding: 12,
+                      borderRadius: 8,
+                      border: "1px solid #e5e7eb",
+                      // Fixed-size QR overflows narrow phones; the SVG scales
+                      // down with the viewport instead (#47).
+                      width: "min(184px, 72vw)",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <QRCodeSVG
+                      value={sess.signing_url}
+                      size={160}
+                      style={{ width: "100%", height: "auto", display: "block" }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "0.5rem",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      background: "#f9fafb",
+                      border: "1px solid #e5e7eb",
+                      borderRadius: 8,
+                      padding: "0.75rem",
+                      width: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <code
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        overflowWrap: "anywhere",
+                        fontSize: "0.85rem",
+                        textAlign: "left",
+                      }}
+                    >
+                      {sess.signing_url}
+                    </code>
+                    <button
+                      onClick={() => copyLink(sess)}
+                      style={{
+                        padding: "0.5rem 0.9rem",
+                        borderRadius: 8,
+                        border: "1px solid #d1d5db",
+                        background: "#fff",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {copiedId === sess.id ? "Copied!" : "Copy link"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p style={{ opacity: 0.7, margin: 0 }}>
+                  Signing link sent to this signer by email.
+                </p>
+              )}
             </div>
           ))}
           <p style={{ opacity: 0.6, fontSize: "0.9rem", margin: 0 }}>
