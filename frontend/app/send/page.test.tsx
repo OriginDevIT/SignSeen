@@ -255,6 +255,27 @@ describe("SendPage wizard (#89)", () => {
     expect(screen.queryByText("Ready to sign")).toBeNull();
   });
 
+  it("step 2 says signers sign below the document, not on a blank page (#192)", async () => {
+    vi.mocked(uploadDocument).mockResolvedValue(DRAFT_DOC as never);
+    vi.mocked(getDocumentFields).mockResolvedValue({
+      page_count: 1,
+      fields: [],
+    });
+    await renderAnonymous();
+    fillStep1();
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Step 2 of 3 - Place fields (optional)"),
+      ).toBeTruthy(),
+    );
+    expect(
+      screen.getByText(/signers sign below the document when there are no fields/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/blank page/)).toBeNull();
+  });
+
   it("uses the account name for the 'Send to me' signer entry", async () => {
     vi.mocked(getAuthToken).mockReturnValue("token-1");
     vi.mocked(myAccount).mockResolvedValue({

@@ -897,7 +897,7 @@ export default function SendPage() {
           <p style={{ margin: 0, opacity: 0.75 }}>
             Draft saved - no email has been sent yet. Place signature,
             initials, checkbox, text, or date fields on the document, or
-            skip ahead: signers sign on a blank page when there are no
+            skip ahead: signers sign below the document when there are no
             fields.
           </p>
           <p style={{ margin: 0 }}>
