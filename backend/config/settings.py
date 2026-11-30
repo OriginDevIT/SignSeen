@@ -130,6 +130,29 @@ if _db_url:
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Cache (issue #223): the verify rate limiter and the login-failure
+# counter both use Django's cache, and production runs 2 gunicorn
+# workers - with the default per-process local-memory cache each worker
+# counted on its own, so the effective limits were doubled and split
+# arbitrarily. When REDIS_URL is set (all docker-compose stacks set it
+# to the redis service below), both workers share one cache. Without it
+# - local runs, tests, CI - the default local-memory cache applies.
+_REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+if _REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": _REDIS_URL,
+            "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
+    }
+
 # Sender accounts (apps.accounts): email is the login.
 AUTH_USER_MODEL = "accounts.Account"
 

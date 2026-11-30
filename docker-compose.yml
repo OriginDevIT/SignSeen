@@ -25,9 +25,26 @@ services:
       DATABASE_URL: postgres://signseen:signseen@db:5432/signseen
       DJANGO_SECRET_KEY: dev-only-secret-key-change-me
       DJANGO_DEBUG: "1"
+      # Shared cache (issue #223): without this the verify rate limiter
+      # and the login-failure counter are per-process. All compose
+      # stacks (dev, staging, prod, test) inherit this service.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
+
+  # Shared cache for the verify rate limiter and login-failure counter
+  # (issue #223). Cache only: no persistence, no published port, the
+  # data is reconstructable counters that expire on their own.
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save '' --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
 
   web:
     build: ./frontend
