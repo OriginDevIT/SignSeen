@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import HomeHeader from "../../components/HomeHeader";
+import FileInput from "../../components/FileInput";
 import SigningLinkPanel from "../../components/SigningLinkPanel";
 import UpgradeAction from "../../components/UpgradeAction";
 import {
@@ -460,7 +461,10 @@ export default function DashboardPage() {
               />
             </span>
           </label>
-          <label style={{ display: "grid", gap: "0.35rem", fontSize: "0.9rem" }}>
+          <label
+            htmlFor="brand-logo-input"
+            style={{ display: "grid", gap: "0.35rem", fontSize: "0.9rem" }}
+          >
             Logo
             {branding?.brand_logo && (
               <img
@@ -469,14 +473,17 @@ export default function DashboardPage() {
                 style={{ maxHeight: 56, maxWidth: 180, objectFit: "contain", alignSelf: "start" }}
               />
             )}
-            <input
-              key={logoInputKey}
-              type="file"
-              accept="image/*"
-              disabled={!dash.is_premium || busyBranding}
-              onChange={(e) => setBrandLogoFile(e.target.files?.[0] ?? null)}
-            />
           </label>
+          <FileInput
+            key={logoInputKey}
+            id="brand-logo-input"
+            accept="image/*"
+            disabled={!dash.is_premium || busyBranding}
+            buttonLabel="Choose logo"
+            buttonStyle={button}
+            fileName={brandLogoFile?.name ?? null}
+            onChange={(f) => setBrandLogoFile(f)}
+          />
           <div>
             <button onClick={saveBranding} disabled={!dash.is_premium || busyBranding} style={{ ...button, opacity: dash.is_premium ? 1 : 0.5, cursor: dash.is_premium ? "pointer" : "not-allowed" }}>
               {busyBranding ? "Saving…" : "Save branding"}

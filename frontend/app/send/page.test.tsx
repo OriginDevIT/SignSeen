@@ -1018,3 +1018,25 @@ describe("SendPage confirmation signing links (#250)", () => {
     ).toBeTruthy();
   });
 });
+
+describe("SendPage file picker (#199)", () => {
+  it("renders a styled picker and shows the chosen file's name", async () => {
+    await renderAnonymous();
+    expect(
+      screen.getByRole("button", { name: "Choose document" }),
+    ).toBeTruthy();
+    expect(screen.getByText("No file chosen")).toBeTruthy();
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: {
+        files: [
+          new File(["%PDF-"], "contract.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    expect(screen.getByText("contract.pdf")).toBeTruthy();
+    expect(screen.queryByText("No file chosen")).toBeNull();
+  });
+});
