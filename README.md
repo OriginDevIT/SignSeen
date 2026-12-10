@@ -113,6 +113,19 @@ personal, non-commercial use only; a business deployment needs Pro
 confirm at <https://vercel.com/pricing>). A fresh-account end-to-end
 deploy test has not been run yet.
 
+## Deploy the full stack to Railway
+
+Railway hosts the whole stack in one project - the Django API, the
+Next.js web app, Postgres, Redis, a media volume, and the daily
+lifecycle jobs as cron services - defined in `.railway/railway.ts`
+(Railway Infrastructure as Code; see
+**[docs/railway.md](docs/railway.md)**). SMTP for real mail, Stripe
+for premium, and Google sign-in are external services to provision
+first; without SMTP, signers receive no copies. Hobby ($5 per month)
+is the floor for the full stack. A fresh-account end-to-end deploy
+test has not been run yet, and the Deploy button link is added once
+the owner publishes the Railway template from the working project.
+
 ## Development
 
 ### Backend (Django + DRF)
