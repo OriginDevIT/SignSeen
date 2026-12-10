@@ -23,9 +23,7 @@
   laws, for the vast majority of documents (contracts, NDAs, HR forms,
   waivers, consent forms), provided both sides agreed to sign
   electronically and the record is kept.
-- Open source under AGPL-3.0. A commercial license is available for
-  embedding SignSeen in proprietary products or for use that cannot
-  comply with AGPL terms.
+- Open source under GPL-3.0.
 - Operated by Origin Development & IT. The hosted service runs at
   https://getsignseen.com with no human handling documents.
 
