@@ -55,6 +55,17 @@ deliveries retry with backoff and are logged per endpoint, and an
 endpoint that keeps failing is auto-disabled. See
 [docs/webhooks.md](docs/webhooks.md).
 
+**Embedded signing**: present the signing ceremony inside a host
+page, without redirecting the signer away - an iframe at
+`/embed/s/<signer-token>` runs the same ceremony (fields,
+signature, witness photo, consent, audit trail, sealed output)
+chromeless, and reports progress to the host page with
+`signseen:*` events (`ready`, `step`, `signed`, `error`,
+`resize`). A host loader script is served at `/embed.js`. One
+embed URL serves one signer; the session API never exposes another
+signer's token or link. See
+[docs/embedded-signing.md](docs/embedded-signing.md).
+
 ## For AI assistants
 
 - [llms.txt](https://getsignseen.com/llms.txt) - plain-text summary of
