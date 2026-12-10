@@ -100,6 +100,19 @@ compose overlay (gunicorn + built frontend + Caddy HTTPS), the full
 environment reference, daily lifecycle jobs, backups, and the security
 checklist.
 
+## Deploy the web app to Vercel
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FOriginDevIT%2FSignSeen&root-directory=frontend&env=NEXT_PUBLIC_API_URL%2CNEXT_PUBLIC_GOOGLE_CLIENT_ID%2CNEXT_PUBLIC_GHL_CHAT_WIDGET_ID&envDescription=SignSeen+on+Vercel+hosts+the+web+app+only.+Set+NEXT_PUBLIC_API_URL+to+your+already-running+SignSeen+API+first+-+see+docs%2Fvercel.md.+Google+sign-in+and+the+support-chat+widget+are+optional.&envLink=https%3A%2F%2Fgithub.com%2FOriginDevIT%2FSignSeen%2Fblob%2Fmain%2Fdocs%2Fvercel.md&project-name=signseen&repository-name=signseen)
+
+Vercel hosts the Next.js web app only - the Django API, Postgres,
+storage, and mail still need a host first (see
+**[docs/vercel.md](docs/vercel.md)**). Set `NEXT_PUBLIC_API_URL` to
+your already-running API before the first build. Hobby ($0) is for
+personal, non-commercial use only; a business deployment needs Pro
+($20 per user per month when billed annually, as of December 2026 -
+confirm at <https://vercel.com/pricing>). A fresh-account end-to-end
+deploy test has not been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)
