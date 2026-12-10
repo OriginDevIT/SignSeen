@@ -199,7 +199,7 @@ def check_can_create_session(document: Document, signer_email: str = "") -> None
         return
     owner = document.owner
     if owner is not None and getattr(owner, "is_premium", False):
-        if count >= 10:
+        if count >= 20:
             raise LimitExceeded("Premium documents allow up to 20 signers.")
         return
     if count == 1 and (signer_email or "").strip().lower() == (

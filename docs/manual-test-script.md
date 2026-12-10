@@ -8,8 +8,8 @@ This script covers those by hand.
 ## A. Spin up the stack
 
 1. `git clone https://github.com/OriginDevIT/SignSeen.git && cd SignSeen`
-2. Check out the branch under test: `git checkout phase-2-intake-breadth`
-   (or `main`, if the PR is merged)
+2. Check out the branch under test: `git checkout main`
+   (or the branch under review, if the PR is not merged yet)
 3. `docker compose up --build`
    - First build takes several minutes (LibreOffice layer is large).
 4. Verify the pieces:
@@ -18,9 +18,12 @@ This script covers those by hand.
 
 ## B. Happy path - desktop sender, phone signer
 
-5. On desktop, open `http://localhost:3000/send`. Fill in title, your
-   email, and upload a PDF. Click **Create signing link**.
-   - ✅ QR code renders; **Copy link** copies the URL.
+5. On desktop, open `http://localhost:3000/send`. Step 1: fill in title,
+   your email, and upload a PDF - this creates a draft (no email is sent
+   yet). Step 2 (optional): place signature/date/text fields on the
+   document. Step 3: review and click **Send document**.
+   - ✅ The confirmation shows a QR code and **Copy link** for the
+     signing link.
 6. On your phone (see §F for LAN setup), scan the QR code.
    - ✅ Intro page shows the document title.
    - ✅ **View document** opens the PDF.
@@ -39,8 +42,9 @@ This script covers those by hand.
     - ✅ Signature image is visible and right-side up.
     - ✅ Witness photo is visible and correctly oriented (portrait photos
       are the tricky case - see §E).
-    - ✅ Metadata lines present: signer, UTC timestamp, document/session
-      IDs, audit seal, **Witness photo assurance: full**.
+    - ✅ Metadata lines present: signer, email, signed-at UTC timestamp,
+      document/session IDs, audit seal. (Witness-photo assurance is
+      recorded in the audit trail only, not on the certificate.)
     - ✅ Every page carries a light diagonal "Signed with SignSeen"
       watermark (free-tier mark).
 11. Audit trail: `GET http://localhost:8000/api/sessions/<token>/events/`
@@ -83,8 +87,11 @@ below are the spec's assertions, kept here for reference.
 19. **Second pending doc (same email, account)**: sign up with the same
     sender email, try `/send` again while the first is pending.
     - ✅ Still 409 - the limit is keyed on the email, not the account.
-20. **Second signing session on one document**: POST a second session.
-    - ✅ 409: "This document already has a signing session."
+20. **Second signing session on one document**: POST a second session
+    for a different signer email.
+    - ✅ 201: multi-signer documents take one session per signer, up to
+      the tier cap (2 free, 20 premium). A session on a document that is
+      no longer pending → 409: "document is no longer pending signature."
 
 ## E. Accounts, dashboard, email (Phase 4)
 
@@ -117,8 +124,9 @@ spec asserts the clean unconfigured failure; with test-mode keys it
 drives Checkout and simulates the webhook (see `e2e/README.md`).
 
 Only when `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` are set in `.env.staging`:
-27. **Upgrade**: on `/dashboard`, **Upgrade to premium** → Stripe Checkout
-    (use the `4242…` test card) → back on `/dashboard?upgraded=1` as Premium.
+27. **Upgrade**: on `/dashboard`, follow the **upgrade to premium** link
+    → Stripe Checkout (use the `4242…` test card) → back on
+    `/dashboard?upgraded=1` as Premium.
 28. **No watermark**: seal a doc as premium → no free-tier watermark.
 29. **Portal**: **Manage billing** → Stripe customer portal → cancel →
     webhook flips the account back to free.
@@ -155,13 +163,13 @@ uploaded files.
 30. **Genuine sealed PDF**: on `/verify`, upload a signed PDF
     downloaded from a sealed document.
     - ✅ "Valid - this is a genuine document sealed by SignSeen.",
-      with the document title, signed date, signer count, and signer
-      email.
+      with the document title, signed date, and signer count. (Signer
+      emails are not shown on the public verdict.)
 31. **Anything else**: upload an unsigned PDF, an edited copy of a
     sealed PDF, or a random PDF.
     - ✅ "Invalid" with the matching reason (not a SignSeen
       document / seal mismatch / file altered). Note the 1-per-minute,
-      7-per-hour per-IP limit: a second check right after the first
+      20-per-hour per-IP limit: a second check right after the first
       is refused with "too many verification attempts".
 32. **No storage**: check the server afterwards - no trace of the
     uploaded file on disk or in the database.

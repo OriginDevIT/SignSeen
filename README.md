@@ -24,9 +24,10 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
 - **Sealed**: the signed PDF carries a completion certificate and a
   hash-chained audit record (timestamps, device evidence, photo check),
   so tampering is detectable.
-- **Freemium**: free = 1 pending document, 30 days, 1 signer, 100 MB,
-  attribution mark. Premium adds storage (5 GB), multi-signer, status
-  tracking + alerts, and custom branding.
+- **Freemium**: free = 1 pending document, 30 days, 2 signers (the
+  second signer must be you, the sender), 100 MB, attribution mark.
+  Premium adds storage (5 GB), multi-signer (up to 20 signers),
+  status tracking + alerts, and custom branding.
 
 ## Quickstart (development)
 

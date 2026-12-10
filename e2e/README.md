@@ -116,5 +116,5 @@ branding, watermark - through the test-stack-only endpoint
 `ENABLE_E2E_FIXTURES=1`), then lists every screenshot with a "what to
 check" caption. The folder is a CI artifact on every run - review is
 scrolling the gallery, not re-running the flow. CI also uploads the
-Playwright HTML report and, for failures, traces with video. No
+Playwright HTML report and, for failures, traces. No
 pixel-diff goldens yet: capture-and-present first, per #31.

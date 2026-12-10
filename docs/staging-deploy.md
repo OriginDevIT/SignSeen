@@ -43,7 +43,7 @@ Clone and check out the code:
 ```bash
 git clone https://github.com/OriginDevIT/SignSeen.git
 cd SignSeen
-git checkout phase-2-intake-breadth   # or main, once merged
+git checkout main
 ```
 
 ## 4. Configure
@@ -85,8 +85,9 @@ messages by default.
 
 If the UI doesn't load, the GCP firewall is likely blocking port 8025:
 allow TCP 8025 to the staging VM in the GCP console (VPC network →
-Firewall), then retry. Port 1025 (SMTP) is internal to the compose
-network and needs no firewall rule.
+Firewall), then retry. Port 1025 (SMTP) is also published on the host
+by the staging overlay, but only the API container talks to it over the
+compose network, so it needs no firewall rule.
 
 To use a real SMTP account on staging instead, set `EMAIL_BACKEND`,
 `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
