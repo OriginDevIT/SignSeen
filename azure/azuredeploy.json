@@ -1,0 +1,1179 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "One-click deploy of the full SignSeen stack to Azure (#273). ARM JSON is the template mechanism on Azure: Bicep files cannot be deployed from the Deploy to Azure button, so this file is the template the button points at. It defines the whole stack in one resource group: the Django API and the Next.js web app as Container Apps, a Postgres Flexible Server database, a Storage account with an Azure Files share mounted on the API tasks as the media volume, the five daily lifecycle jobs as Container Apps Jobs on their exact self-hosting schedules, and the Container Registry the images are pushed to. Deploy it with azure/deploy.sh (the one-command path, which builds and pushes the two images in the right order) or by hand - see docs/azure.md. Secrets: the database URL and the Django secret key are stored in Key Vault and injected into containers as secret references, never as plain environment values. License: this file is part of SignSeen, licensed under the GNU General Public License v3.0 (GPL-3.0) - see LICENSE."
+  },
+  "outputs": {
+    "apiUrl": {
+      "type": "string",
+      "value": "[concat('https://', reference(resourceId('Microsoft.App/containerApps', 'signseen-api'), '2024-03-01').configuration.ingress.fqdn)]"
+    },
+    "webUrl": {
+      "type": "string",
+      "value": "[concat('https://', reference(resourceId('Microsoft.App/containerApps', 'signseen-web'), '2024-03-01').configuration.ingress.fqdn)]"
+    },
+    "acrName": {
+      "type": "string",
+      "value": "[variables('acrName')]"
+    },
+    "acrLoginServer": {
+      "type": "string",
+      "value": "[variables('acrLoginServer')]"
+    },
+    "dbServerName": {
+      "type": "string",
+      "value": "[variables('dbServerName')]"
+    },
+    "keyVaultName": {
+      "type": "string",
+      "value": "[variables('keyVaultName')]"
+    },
+    "mediaShare": {
+      "type": "string",
+      "value": "[variables('shareName')]"
+    },
+    "environmentName": {
+      "type": "string",
+      "value": "[variables('envName')]"
+    }
+  },
+  "parameters": {
+    "apiImage": {
+      "defaultValue": "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest",
+      "metadata": {
+        "description": "Full Container Registry URI of the API image, for example signseenabc123.azurecr.io/signseen/api:latest. Built and pushed by azure/deploy.sh before the second deploy. The default is a public stand-in image so the template can be deployed on its own (the Deploy to Azure button): the apps report unhealthy until the real images are built and the template is deployed again - see docs/azure.md section 1."
+      },
+      "type": "string"
+    },
+    "dbPassword": {
+      "metadata": {
+        "description": "Password for the signseen database user. Letters and numbers only: it is embedded in DATABASE_URL, so URL-reserved characters would break the connection string."
+      },
+      "type": "secureString"
+    },
+    "defaultFromEmail": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Sending address. Empty means the app default (SignSeen <hello@getsignseen.com>)."
+      },
+      "type": "string"
+    },
+    "djangoSecretKey": {
+      "metadata": {
+        "description": "Django secret key, generated once per deployment. Never deploy with a placeholder."
+      },
+      "type": "secureString"
+    },
+    "emailBackend": {
+      "defaultValue": "django.core.mail.backends.console.EmailBackend",
+      "metadata": {
+        "description": "Django email backend. Console by default (mail is only logged); set to django.core.mail.backends.smtp.EmailBackend with emailHost and friends for real mail."
+      },
+      "type": "string"
+    },
+    "emailHost": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "SMTP host for real mail. Unset means no mail goes out."
+      },
+      "type": "string"
+    },
+    "emailHostPassword": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "SMTP password."
+      },
+      "type": "secureString"
+    },
+    "emailHostUser": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "SMTP username."
+      },
+      "type": "string"
+    },
+    "emailPort": {
+      "defaultValue": "587",
+      "metadata": {
+        "description": "SMTP port."
+      },
+      "type": "string"
+    },
+    "emailUseTls": {
+      "defaultValue": "1",
+      "metadata": {
+        "description": "Use TLS for SMTP (1) or not (0)."
+      },
+      "type": "string"
+    },
+    "googleOAuthClientId": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Google OAuth client ID, the same value as NEXT_PUBLIC_GOOGLE_CLIENT_ID in the web image build. Empty means password-only sign-in."
+      },
+      "type": "string"
+    },
+    "premiumStorageBytes": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Premium storage cap in bytes. Empty means the app default (5 GB)."
+      },
+      "type": "string"
+    },
+    "redisUrl": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Connection string of an Azure Cache for Redis instance or other Redis endpoint. Empty means the per-process cache fallback."
+      },
+      "type": "string"
+    },
+    "stripePriceIdAnnual": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe Price ID for the annual premium plan."
+      },
+      "type": "string"
+    },
+    "stripePriceIdMonthly": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe Price ID for the monthly premium plan."
+      },
+      "type": "string"
+    },
+    "stripePublishableKey": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe publishable key. Empty means free-tier only."
+      },
+      "type": "string"
+    },
+    "stripeSecretKey": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe secret key. Empty means free-tier only."
+      },
+      "type": "secureString"
+    },
+    "stripeWebhookSecret": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe webhook signing secret."
+      },
+      "type": "secureString"
+    },
+    "webImage": {
+      "defaultValue": "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest",
+      "metadata": {
+        "description": "Full Container Registry URI of the web image. On the first deploy this is the public stand-in image (same default as apiImage) so the web app exists and has a URL; the second deploy passes the real image, built with NEXT_PUBLIC_API_URL set to the API app URL."
+      },
+      "type": "string"
+    },
+    "webUrl": {
+      "defaultValue": "",
+      "metadata": {
+        "description": "Public URL of the web app. Empty on the first deploy: the API then falls back to its http://localhost:3000 default for FRONTEND_URL until the second deploy, when azure/deploy.sh passes the real web URL from the deployment outputs."
+      },
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "apiVersion": "2022-10-01",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('workspaceName')]",
+      "properties": {
+        "retentionInDays": 30,
+        "sku": {
+          "name": "PerGB2018"
+        }
+      },
+      "type": "Microsoft.OperationalInsights/workspaces"
+    },
+    {
+      "apiVersion": "2024-03-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName'))]"
+      ],
+      "location": "[resourceGroup().location]",
+      "name": "[variables('envName')]",
+      "properties": {
+        "appLogsConfiguration": {
+          "destination": "log-analytics",
+          "logAnalyticsConfiguration": {
+            "customerId": "[reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName')), '2022-10-01').customerId]",
+            "sharedKey": "[listKeys(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName')), '2022-10-01').primarySharedKey]"
+          }
+        },
+        "zoneRedundant": false
+      },
+      "type": "Microsoft.App/managedEnvironments"
+    },
+    {
+      "apiVersion": "2023-01-01",
+      "kind": "StorageV2",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('storageAccountName')]",
+      "properties": {
+        "accessTier": "Hot",
+        "allowBlobPublicAccess": false,
+        "minimumTlsVersion": "TLS1_2"
+      },
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "type": "Microsoft.Storage/storageAccounts"
+    },
+    {
+      "apiVersion": "2023-01-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
+      ],
+      "name": "[concat(variables('storageAccountName'), '/default/', variables('shareName'))]",
+      "properties": {
+        "shareQuota": 100
+      },
+      "type": "Microsoft.Storage/storageAccounts/fileServices/shares"
+    },
+    {
+      "apiVersion": "2024-03-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', variables('storageAccountName'), 'default', variables('shareName'))]"
+      ],
+      "name": "[concat(variables('envName'), '/', variables('mediaStorageName'))]",
+      "properties": {
+        "azureFile": {
+          "accessMode": "ReadWrite",
+          "accountKey": "[listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), '2023-01-01').keys[0].value]",
+          "accountName": "[variables('storageAccountName')]",
+          "shareName": "[variables('shareName')]"
+        }
+      },
+      "type": "Microsoft.App/managedEnvironments/storages"
+    },
+    {
+      "apiVersion": "2023-07-01",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('acrName')]",
+      "properties": {
+        "adminUserEnabled": false
+      },
+      "sku": {
+        "name": "Basic"
+      },
+      "type": "Microsoft.ContainerRegistry/registries"
+    },
+    {
+      "apiVersion": "2023-12-01",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('dbServerName')]",
+      "properties": {
+        "administratorLogin": "signseen",
+        "administratorLoginPassword": "[parameters('dbPassword')]",
+        "backup": {
+          "backupRetentionDays": 7,
+          "geoRedundantBackup": "Disabled"
+        },
+        "highAvailability": {
+          "mode": "Disabled"
+        },
+        "network": {
+          "publicNetworkAccess": "Enabled"
+        },
+        "storage": {
+          "autoGrow": "Enabled",
+          "storageSizeGB": 32
+        },
+        "version": "16"
+      },
+      "sku": {
+        "name": "Standard_B1ms",
+        "tier": "Burstable"
+      },
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers"
+    },
+    {
+      "apiVersion": "2023-12-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerName'))]"
+      ],
+      "name": "[concat(variables('dbServerName'), '/signseen')]",
+      "properties": {
+        "charset": "UTF8",
+        "collation": "en_US.utf8"
+      },
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers/databases"
+    },
+    {
+      "apiVersion": "2023-12-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerName'))]"
+      ],
+      "name": "[concat(variables('dbServerName'), '/allow-azure-services')]",
+      "properties": {
+        "endIpAddress": "0.0.0.0",
+        "startIpAddress": "0.0.0.0"
+      },
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules"
+    },
+    {
+      "apiVersion": "2023-01-31",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('identityName')]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+    },
+    {
+      "apiVersion": "2023-07-01",
+      "location": "[resourceGroup().location]",
+      "name": "[variables('keyVaultName')]",
+      "properties": {
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "publicNetworkAccess": "Enabled",
+        "sku": {
+          "family": "A",
+          "name": "standard"
+        },
+        "softDeleteRetentionInDays": 7,
+        "tenantId": "[subscription().tenantId]"
+      },
+      "type": "Microsoft.KeyVault/vaults"
+    },
+    {
+      "apiVersion": "2023-07-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerName'))]"
+      ],
+      "name": "[concat(variables('keyVaultName'), '/database-url')]",
+      "properties": {
+        "value": "[variables('databaseUrl')]"
+      },
+      "type": "Microsoft.KeyVault/vaults/secrets"
+    },
+    {
+      "apiVersion": "2023-07-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "name": "[concat(variables('keyVaultName'), '/django-secret-key')]",
+      "properties": {
+        "value": "[parameters('djangoSecretKey')]"
+      },
+      "type": "Microsoft.KeyVault/vaults/secrets"
+    },
+    {
+      "apiVersion": "2022-04-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]"
+      ],
+      "name": "[guid(resourceGroup().id, variables('identityName'), 'acrpull')]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName')), '2023-01-31').principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7df-24f7a05d0587')]"
+      },
+      "scope": "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+      "type": "Microsoft.Authorization/roleAssignments"
+    },
+    {
+      "apiVersion": "2022-04-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "name": "[guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser')]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName')), '2023-01-31').principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')]"
+      },
+      "scope": "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
+      "type": "Microsoft.Authorization/roleAssignments"
+    },
+    {
+      "type": "Microsoft.App/containerApps",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-api",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "ingress": {
+            "external": true,
+            "targetPort": 8080,
+            "transport": "auto",
+            "allowInsecure": false
+          },
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]"
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-api",
+              "image": "[parameters('apiImage')]",
+              "resources": {
+                "cpu": 1,
+                "memory": "2Gi"
+              },
+              "command": [
+                "gunicorn",
+                "config.wsgi:application",
+                "--bind",
+                "0.0.0.0:8080",
+                "--workers",
+                "2",
+                "--timeout",
+                "180"
+              ],
+              "env": "[concat(variables('apiPlainEnv'), variables('secretEnv'))]",
+              "probes": [
+                {
+                  "type": "Startup",
+                  "httpGet": {
+                    "path": "/api/health/",
+                    "port": 8080
+                  },
+                  "initialDelaySeconds": 10,
+                  "periodSeconds": 10
+                }
+              ],
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "minReplicas": 0,
+            "maxReplicas": 10
+          },
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/containerApps",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-web",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "ingress": {
+            "external": true,
+            "targetPort": 3000,
+            "transport": "auto",
+            "allowInsecure": false
+          },
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ]
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-web",
+              "image": "[parameters('webImage')]",
+              "resources": {
+                "cpu": 0.25,
+                "memory": "0.5Gi"
+              },
+              "probes": [
+                {
+                  "type": "Startup",
+                  "httpGet": {
+                    "path": "/",
+                    "port": 3000
+                  },
+                  "initialDelaySeconds": 10,
+                  "periodSeconds": 10
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "minReplicas": 0,
+            "maxReplicas": 10
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-migrate",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Manual",
+          "replicaTimeout": 1800,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "manualTriggerConfig": {
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-migrate",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "migrate"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-cleanup-expired",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Schedule",
+          "replicaTimeout": 1800,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "scheduleTriggerConfig": {
+            "cronExpression": "15 3 * * *",
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-cleanup-expired",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "cleanup_expired"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-send-expiry-alerts",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Schedule",
+          "replicaTimeout": 1800,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "scheduleTriggerConfig": {
+            "cronExpression": "30 3 * * *",
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-send-expiry-alerts",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "send_expiry_alerts"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-send-signing-reminders",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Schedule",
+          "replicaTimeout": 1800,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "scheduleTriggerConfig": {
+            "cronExpression": "0 * * * *",
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-send-signing-reminders",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "send_signing_reminders"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-enforce-billing-lifecycle",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Schedule",
+          "replicaTimeout": 1800,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "scheduleTriggerConfig": {
+            "cronExpression": "45 3 * * *",
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-enforce-billing-lifecycle",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "enforce_billing_lifecycle"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    },
+    {
+      "type": "Microsoft.App/jobs",
+      "apiVersion": "2024-03-01",
+      "name": "signseen-process-webhook-retries",
+      "location": "[resourceGroup().location]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[variables('identityId')]": {}
+        }
+      },
+      "properties": {
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "configuration": {
+          "triggerType": "Schedule",
+          "replicaTimeout": 600,
+          "replicaRetryLimit": 1,
+          "registries": [
+            {
+              "server": "[variables('acrLoginServer')]",
+              "identity": "[variables('identityId')]"
+            }
+          ],
+          "secrets": "[variables('appSecrets')]",
+          "scheduleTriggerConfig": {
+            "cronExpression": "* * * * *",
+            "parallelism": 1,
+            "replicaCompletionCount": 1
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "signseen-process-webhook-retries",
+              "image": "[parameters('apiImage')]",
+              "command": [
+                "python",
+                "manage.py",
+                "process_webhook_retries"
+              ],
+              "env": "[concat(variables('jobPlainEnv'), variables('secretEnv'))]",
+              "resources": {
+                "cpu": 0.5,
+                "memory": "1Gi"
+              },
+              "volumeMounts": [
+                {
+                  "volumeName": "media",
+                  "mountPath": "/app/media"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "media",
+              "storageType": "AzureFile",
+              "storageName": "[variables('mediaStorageName')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', variables('envName'))]",
+        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('envName'), variables('mediaStorageName'))]",
+        "[resourceId('Microsoft.ContainerRegistry/registries', variables('acrName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'database-url')]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), 'django-secret-key')]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'acrpull'))]",
+        "[resourceId('Microsoft.Authorization/roleAssignments', guid(resourceGroup().id, variables('identityName'), 'keyvaultsecretsuser'))]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerName'), 'signseen')]",
+        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerName'), 'allow-azure-services')]"
+      ]
+    }
+  ],
+  "variables": {
+    "acrLoginServer": "[concat(variables('acrName'), '.azurecr.io')]",
+    "acrName": "[concat('signseen', variables('nameSuffix'))]",
+    "apiPlainEnv": [
+      {
+        "name": "DJANGO_DEBUG",
+        "value": "0"
+      },
+      {
+        "name": "DJANGO_BEHIND_TLS_PROXY",
+        "value": "1"
+      },
+      {
+        "name": "DJANGO_HSTS_SECONDS",
+        "value": "31536000"
+      },
+      {
+        "name": "FRONTEND_URL",
+        "value": "[variables('appUrl')]"
+      },
+      {
+        "name": "CORS_ALLOWED_ORIGINS",
+        "value": "[variables('appUrl')]"
+      },
+      {
+        "name": "EMAIL_BACKEND",
+        "value": "[parameters('emailBackend')]"
+      },
+      {
+        "name": "EMAIL_HOST",
+        "value": "[parameters('emailHost')]"
+      },
+      {
+        "name": "EMAIL_PORT",
+        "value": "[parameters('emailPort')]"
+      },
+      {
+        "name": "EMAIL_HOST_USER",
+        "value": "[parameters('emailHostUser')]"
+      },
+      {
+        "name": "EMAIL_HOST_PASSWORD",
+        "value": "[parameters('emailHostPassword')]"
+      },
+      {
+        "name": "EMAIL_USE_TLS",
+        "value": "[parameters('emailUseTls')]"
+      },
+      {
+        "name": "DEFAULT_FROM_EMAIL",
+        "value": "[parameters('defaultFromEmail')]"
+      },
+      {
+        "name": "STRIPE_SECRET_KEY",
+        "value": "[parameters('stripeSecretKey')]"
+      },
+      {
+        "name": "STRIPE_PUBLISHABLE_KEY",
+        "value": "[parameters('stripePublishableKey')]"
+      },
+      {
+        "name": "STRIPE_PRICE_ID_MONTHLY",
+        "value": "[parameters('stripePriceIdMonthly')]"
+      },
+      {
+        "name": "STRIPE_PRICE_ID_ANNUAL",
+        "value": "[parameters('stripePriceIdAnnual')]"
+      },
+      {
+        "name": "STRIPE_WEBHOOK_SECRET",
+        "value": "[parameters('stripeWebhookSecret')]"
+      },
+      {
+        "name": "GOOGLE_OAUTH_CLIENT_ID",
+        "value": "[parameters('googleOAuthClientId')]"
+      },
+      {
+        "name": "REDIS_URL",
+        "value": "[parameters('redisUrl')]"
+      },
+      {
+        "name": "PREMIUM_STORAGE_BYTES",
+        "value": "[parameters('premiumStorageBytes')]"
+      }
+    ],
+    "appSecrets": [
+      {
+        "identity": "[variables('identityId')]",
+        "keyVaultUrl": "[concat('https://', variables('keyVaultName'), '.vault.azure.net/secrets/database-url')]",
+        "name": "database-url"
+      },
+      {
+        "identity": "[variables('identityId')]",
+        "keyVaultUrl": "[concat('https://', variables('keyVaultName'), '.vault.azure.net/secrets/django-secret-key')]",
+        "name": "django-secret-key"
+      }
+    ],
+    "appUrl": "[if(empty(parameters('webUrl')), 'http://localhost:3000', parameters('webUrl'))]",
+    "databaseUrl": "[concat('postgres://signseen:', parameters('dbPassword'), '@', variables('dbFqdn'), ':5432/signseen')]",
+    "dbFqdn": "[concat(variables('dbServerName'), '.postgres.database.azure.com')]",
+    "dbServerName": "[concat('signseen-db-', variables('nameSuffix'))]",
+    "envName": "signseen-env",
+    "identityId": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName'))]",
+    "identityName": "signseen-runtime",
+    "jobPlainEnv": [
+      {
+        "name": "DJANGO_DEBUG",
+        "value": "0"
+      },
+      {
+        "name": "FRONTEND_URL",
+        "value": "[variables('appUrl')]"
+      },
+      {
+        "name": "EMAIL_BACKEND",
+        "value": "[parameters('emailBackend')]"
+      },
+      {
+        "name": "EMAIL_HOST",
+        "value": "[parameters('emailHost')]"
+      },
+      {
+        "name": "EMAIL_PORT",
+        "value": "[parameters('emailPort')]"
+      },
+      {
+        "name": "EMAIL_HOST_USER",
+        "value": "[parameters('emailHostUser')]"
+      },
+      {
+        "name": "EMAIL_HOST_PASSWORD",
+        "value": "[parameters('emailHostPassword')]"
+      },
+      {
+        "name": "EMAIL_USE_TLS",
+        "value": "[parameters('emailUseTls')]"
+      },
+      {
+        "name": "DEFAULT_FROM_EMAIL",
+        "value": "[parameters('defaultFromEmail')]"
+      },
+      {
+        "name": "STRIPE_SECRET_KEY",
+        "value": "[parameters('stripeSecretKey')]"
+      },
+      {
+        "name": "STRIPE_PUBLISHABLE_KEY",
+        "value": "[parameters('stripePublishableKey')]"
+      },
+      {
+        "name": "STRIPE_PRICE_ID_MONTHLY",
+        "value": "[parameters('stripePriceIdMonthly')]"
+      },
+      {
+        "name": "STRIPE_PRICE_ID_ANNUAL",
+        "value": "[parameters('stripePriceIdAnnual')]"
+      },
+      {
+        "name": "STRIPE_WEBHOOK_SECRET",
+        "value": "[parameters('stripeWebhookSecret')]"
+      },
+      {
+        "name": "REDIS_URL",
+        "value": "[parameters('redisUrl')]"
+      }
+    ],
+    "keyVaultName": "[concat('signseen-', variables('nameSuffix'))]",
+    "mediaStorageName": "signseen-media",
+    "nameSuffix": "[uniqueString(resourceGroup().id)]",
+    "secretEnv": [
+      {
+        "name": "DATABASE_URL",
+        "secretRef": "database-url"
+      },
+      {
+        "name": "DJANGO_SECRET_KEY",
+        "secretRef": "django-secret-key"
+      }
+    ],
+    "shareName": "signseen-media",
+    "storageAccountName": "[concat('signseen', variables('nameSuffix'))]",
+    "workspaceName": "signseen-logs"
+  }
+}

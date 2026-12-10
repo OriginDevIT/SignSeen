@@ -203,6 +203,34 @@ so the script is the one-click path. The database has a public IP
 with password auth - use a generated password. A fresh-account
 end-to-end deploy test has not been run yet.
 
+## Deploy the full stack to Azure
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FOriginDevIT%2FSignSeen%2Fmain%2Fazure%2Fazuredeploy.json)
+
+Azure hosts the whole stack as one ARM template deployment - the
+Django API and the Next.js web app as Container Apps, a Postgres
+Flexible Server database, an Azure Files share for uploaded
+documents, and the daily lifecycle jobs as scheduled Container
+Apps Jobs - defined in `azure/azuredeploy.json` and deployed with
+one command, `bash azure/deploy.sh <resource-group>` (see
+**[docs/azure.md](docs/azure.md)**). SMTP for real mail, Stripe
+for premium, and Google sign-in are external services to provision
+first; without SMTP, signers receive no copies. About $22 a month
+at the smallest sizes (Flexible Server `Standard_B1ms` plus
+storage and a Basic Container Registry; both apps scale to zero
+inside the Container Apps free grant at low traffic). Unlike
+DigitalOcean, documents survive redeploys here - they live on the
+Azure Files share, not on a container's disk. Both apps serve
+HTTPS with managed certificates, and the images are built in the
+registry with `az acr build`, so no local Docker is needed. The
+Deploy to Azure button deploys the template in one click - it
+provisions the infrastructure, and the images are built and
+swapped in afterwards with a second deploy; the button starts
+working once the template is on the `main` branch. The database
+allows connections from Azure services with password auth - use a
+generated password. A fresh-account end-to-end deploy test has not
+been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)
