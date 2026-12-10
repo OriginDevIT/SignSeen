@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import VerifyPage from "./page";
+import VerifyPageContent from "./VerifyPageContent";
 import {
   MAX_VERIFY_FILE_BYTES,
   VERIFY_REASON_TEXT,
@@ -54,6 +55,33 @@ describe("VerifyPage", () => {
 
   it("caps uploads at 15 MB", () => {
     expect(MAX_VERIFY_FILE_BYTES).toBe(15 * 1024 * 1024);
+  });
+
+  it("offers the on-device check, which keeps the file in the browser", () => {
+    const html = renderToString(<VerifyPageContent initialMode="local" />);
+    expect(html).toContain("Check on this device");
+    expect(html).toContain("Verify on this device");
+    expect(html).toContain("Your file never leaves this browser.");
+    expect(html).toContain("the server never sees your document.");
+    expect(html).toContain("How on-device checking works");
+    expect(html).toContain("docs/client-side-verification.md");
+    // The upload retention promise belongs to the server mode, not
+    // to the on-device check.
+    expect(html).not.toContain("We don");
+    expect(html).not.toContain("deleted right away");
+    // The shared semantics still hold in local mode.
+    expect(html).toContain(
+      "A copy of a genuine sealed document verifies as valid.",
+    );
+    expect(html).toContain("one document per minute");
+  });
+
+  it("defaults to the server upload check", () => {
+    const html = renderToString(<VerifyPage />);
+    expect(html).toContain("Upload to server");
+    expect(html).toContain("Check on this device");
+    expect(html).toContain("Verify this document");
+    expect(html).not.toContain("Verify on this device");
   });
 
   it("explains every invalid reason category in plain words", () => {

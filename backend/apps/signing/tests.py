@@ -3129,6 +3129,249 @@ def test_verify_broken_chain_in_earlier_signer_is_invalid():
 
 
 # ---------------------------------------------------------------------------
+# Hash-only verification (#267): the client-side path
+# ---------------------------------------------------------------------------
+
+
+def _hash_claim(pdf_bytes):
+    """Build the claim a browser would send for these bytes: the
+    certificate sections the local parser extracts, the file's
+    SHA-256, and the page count. Built here from the server's own
+    extractor, which the browser parser must match - the browser
+    parser itself is covered by the frontend tests against a real
+    sealed PDF.
+    """
+    sections = _extract_certificate(pdf_bytes)
+    assert sections is not None
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    total_pages = doc.page_count
+    doc.close()
+    return {
+        "sections": sections,
+        "file_sha256": hashlib.sha256(pdf_bytes).hexdigest(),
+        "total_pages": total_pages,
+    }
+
+
+def _verify_hash(client, claim, ip, **meta):
+    """POST a hash-only claim to /api/verify/hash/ from one client IP."""
+    return client.post(
+        "/api/verify/hash/", claim, format="json", REMOTE_ADDR=ip, **meta
+    )
+
+
+def _agree(client, pdf_bytes, ip_upload, ip_hash):
+    """The two paths must agree on the same document: the upload
+    verdict and the hash-only verdict are identical. Each path gets
+    its own IP, since one verification per minute is the limit.
+    """
+    upload = _verify(client, pdf_bytes, ip=ip_upload).json()
+    claim = _hash_claim(pdf_bytes)
+    hashed = _verify_hash(client, claim, ip=ip_hash).json()
+    assert hashed == upload
+    return upload
+
+
+@pytest.mark.django_db
+def test_verify_hash_genuine_sealed_pdf_is_valid():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client, signer_name="Jane")
+    body = _verify_hash(client, _hash_claim(_sealed_pdf_bytes(doc_id)), ip="10.3.0.1").json()
+    assert body["valid"] is True
+    assert body["document_title"] == "Contract"
+    assert body["signed_at"].endswith("Z")
+    assert body["signer_count"] == 1
+    # The public verdict shows title, signed date, signer count
+    # only - never signer emails.
+    assert "signer_email" not in body
+    assert "jane@example.com" not in json.dumps(body)
+
+
+@pytest.mark.django_db
+def test_verify_hash_multi_signer_pdf_is_valid():
+    client = APIClient()
+    doc_id = _seal_two_signer_document(client)
+    body = _verify_hash(client, _hash_claim(_sealed_pdf_bytes(doc_id)), ip="10.3.0.2").json()
+    assert body["valid"] is True
+    assert body["signer_count"] == 2
+
+
+@pytest.mark.django_db
+def test_verify_hash_agrees_with_upload_on_genuine_tampered_and_forged():
+    client = APIClient()
+    doc_id, signing_token, _response = _seal_document(client)
+    signed = _sealed_pdf_bytes(doc_id)
+    session = SigningSession.objects.get(token=signing_token)
+    forged = _forged_certificate_pdf(doc_id, session.id, "0" * 64)
+    unknown = _forged_certificate_pdf(
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222",
+        "a" * 64,
+    )
+    edited = pymupdf.open(stream=signed)
+    edited[0].insert_text((72, 200), "TAMPERED AFTER SEALING")
+    edited_bytes = edited.tobytes()
+
+    # Genuine, trailing garbage, visible edit, forged seal, unknown
+    # IDs: the two paths return the same verdict in every case.
+    genuine = _agree(client, signed, "10.3.0.10", "10.3.0.11")
+    assert genuine["valid"] is True
+    assert genuine["document_title"] == "Contract"
+    assert genuine["signer_count"] == 1
+    assert _agree(client, signed + b" ", "10.3.0.13", "10.3.0.14") == {
+        "valid": False,
+        "reason": "file_altered",
+    }
+    assert _agree(client, edited_bytes, "10.3.0.15", "10.3.0.16") == {
+        "valid": False,
+        "reason": "file_altered",
+    }
+    assert _agree(client, forged, "10.3.0.17", "10.3.0.18") == {
+        "valid": False,
+        "reason": "seal_mismatch",
+    }
+    assert _agree(client, unknown, "10.3.0.19", "10.3.0.20") == {
+        "valid": False,
+        "reason": "not_a_signseen_document",
+    }
+
+
+@pytest.mark.django_db
+def test_verify_hash_agrees_with_upload_on_broken_chain():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    session = SigningSession.objects.get(document_id=doc_id)
+    sealed = session.events.get(event_type="document.sealed")
+    sealed.payload = {"document_id": str(doc_id), "seal_event": "tampered"}
+    sealed.save(update_fields=["payload"])
+    assert _agree(
+        client, _sealed_pdf_bytes(doc_id), "10.3.0.21", "10.3.0.22"
+    ) == {"valid": False, "reason": "chain_broken"}
+
+
+@pytest.mark.django_db
+def test_verify_hash_missing_recorded_event_is_invalid():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    session = SigningSession.objects.get(document_id=doc_id)
+    session.events.filter(event_type="sealed_file.recorded").delete()
+    body = _verify_hash(
+        client, _hash_claim(_sealed_pdf_bytes(doc_id)), ip="10.3.0.23"
+    ).json()
+    # The trail cannot prove the bytes are the sealed file: fail closed.
+    assert body == {"valid": False, "reason": "file_altered"}
+
+
+@pytest.mark.django_db
+def test_verify_hash_double_sealed_pdf_agrees_with_upload():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    sealed_once = _sealed_pdf_bytes(doc_id)
+
+    # Seal the already-sealed PDF as a new document: the file now
+    # carries two certificates, and only the second one is its seal
+    # (#222). Uploading an already-sealed file is rejected by the
+    # create endpoint, so the swap happens after the draft exists:
+    # the draft is created from an ordinary PDF, then its stored
+    # original is replaced with the sealed file before sending. The
+    # seal flow then appends the second certificate after the first
+    # and records the original page count - the exact case the
+    # scoped check exists for.
+    draft = upload_draft(client)
+    assert draft.status_code == 201
+    doc2_id = draft.json()["id"]
+    doc2 = Document.objects.get(pk=doc2_id)
+    doc2.original_file.save("resealed.pdf", ContentFile(sealed_once))
+    sent = client.post(
+        f"/api/documents/{doc2_id}/send/",
+        {},
+        format="json",
+        HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
+    )
+    assert sent.status_code == 201
+    token2 = _session_token(sent.json()["sessions"][0]["id"])
+    assert _sign(token2).status_code == 200
+    sealed_twice = Document.objects.get(pk=doc2_id).signed_file.read()
+    assert _agree(client, sealed_twice, "10.3.0.24", "10.3.0.25")["valid"] is True
+
+
+@pytest.mark.django_db
+def test_verify_hash_rejects_malformed_claims():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    good = _hash_claim(_sealed_pdf_bytes(doc_id))
+    ip = "10.3.0.30"
+
+    def bad(**overrides):
+        claim = json.loads(json.dumps(good))
+        claim.update(overrides)
+        return claim
+
+    malformed = [
+        {},
+        bad(sections=[]),
+        bad(sections="nope"),
+        bad(file_sha256="xyz"),
+        bad(file_sha256="a" * 63),
+        bad(total_pages=0),
+        bad(total_pages="2"),
+        bad(sections=[{**good["sections"][0], "session_id": "not-a-uuid"}]),
+        bad(sections=[{**good["sections"][0], "audit_seal": "b" * 63}]),
+        bad(sections=[{**good["sections"][0], "page": 99}]),
+        bad(sections=[{**good["sections"][0], "page": -1}]),
+        bad(sections=[{**good["sections"][0]}] * 65),
+    ]
+    for claim in malformed:
+        response = _verify_hash(client, claim, ip=ip)
+        assert response.status_code == 400, claim
+        assert "error" in response.json()
+
+    # Malformed claims are rejected before the limiter runs, so they
+    # consume nothing: a good claim from the same IP still works.
+    response = _verify_hash(client, good, ip=ip)
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+@pytest.mark.django_db
+def test_verify_hash_rate_limit_enforced():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    claim = _hash_claim(_sealed_pdf_bytes(doc_id))
+
+    first = _verify_hash(client, claim, ip="10.3.0.31")
+    assert first.status_code == 200
+    assert first.json()["valid"] is True
+
+    # Second attempt inside the minute from the same IP: 429, naming
+    # the per-minute window - the same limit as the upload endpoint.
+    second = _verify_hash(client, claim, ip="10.3.0.31")
+    assert second.status_code == 429
+    assert second.json() == {
+        "error": "You can only validate one document per minute."
+    }
+
+    # A different IP is unaffected.
+    third = _verify_hash(client, claim, ip="10.3.0.32")
+    assert third.status_code == 200
+    assert third.json()["valid"] is True
+
+
+@pytest.mark.django_db
+def test_verify_hash_claim_with_wrong_file_hash_is_invalid():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    claim = _hash_claim(_sealed_pdf_bytes(doc_id))
+    # The seal and the sessions are genuine, but the file hash is
+    # not the sealed file's: the bytes this claim describes are not
+    # the sealed bytes.
+    claim["file_sha256"] = "0" * 64
+    body = _verify_hash(client, claim, ip="10.3.0.33").json()
+    assert body == {"valid": False, "reason": "file_altered"}
+
+
+
+# ---------------------------------------------------------------------------
 # Certificate-page scoping (#222)
 # ---------------------------------------------------------------------------
 

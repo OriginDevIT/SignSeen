@@ -132,12 +132,16 @@ def _extract_certificate(
     whole-document scan this replaced took 10 seconds on a
     20,000-page PDF (#222).
 
-    Returns a list of {document_id, session_id, audit_seal} dicts -
-    one per signer section - or None when the scanned pages hold no
+    Returns a list of {document_id, session_id, audit_seal, page}
+    dicts - one per signer section, `page` the 0-based page the
+    section was found on - or None when the scanned pages hold no
     SignSeen certificate page or no complete section. A section is
     complete only when it carries all three values; the header check
     keeps a random PDF that happens to contain matching labels from
     getting further (the trail is still the authority either way).
+    The page index is what the hash-only endpoint (#267) uses to
+    scope sections exactly as this function does when it is called
+    with the recorded page count.
     """
     try:
         pdf = pymupdf.open(stream=pdf_bytes, filetype="pdf")
@@ -153,35 +157,42 @@ def _extract_certificate(
             end = min(total, start + MAX_CERTIFICATE_PAGES)
             if start >= total:
                 return None
-            text = "".join(pdf[i].get_text() for i in range(start, end))
+            pages_text = [
+                (i, pdf[i].get_text()) for i in range(start, end)
+            ]
         finally:
             pdf.close()
     except Exception:
         # Unparseable as a PDF (or unreadable pages): not a genuine
         # sealed document, whatever the magic bytes claimed.
         return None
-    if "SIGNATURE CERTIFICATE" not in text:
+    if not any("SIGNATURE CERTIFICATE" in text for _, text in pages_text):
         return None
 
     sections: list[dict] = []
+    # A section is tracked across page boundaries exactly as the
+    # joined-text scan did before: a cell never splits across pages
+    # in practice, but the parse must not change with the refactor.
+    # The section keeps the page its "Signer:" line was found on.
     current: dict | None = None
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("Signer:"):
-            current = {}
-            sections.append(current)
-        elif current is not None:
-            match = re.match(rf"Document ID:\s*({_UUID_RE})\s*$", line)
-            if match:
-                current["document_id"] = match.group(1).lower()
-                continue
-            match = re.match(rf"Session ID:\s*({_UUID_RE})\s*$", line)
-            if match:
-                current["session_id"] = match.group(1).lower()
-                continue
-            match = re.match(rf"Audit seal:\s*({_SEAL_RE})\s*$", line)
-            if match:
-                current["audit_seal"] = match.group(1).lower()
+    for page_index, text in pages_text:
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("Signer:"):
+                current = {"page": page_index}
+                sections.append(current)
+            elif current is not None:
+                match = re.match(rf"Document ID:\s*({_UUID_RE})\s*$", line)
+                if match:
+                    current["document_id"] = match.group(1).lower()
+                    continue
+                match = re.match(rf"Session ID:\s*({_UUID_RE})\s*$", line)
+                if match:
+                    current["session_id"] = match.group(1).lower()
+                    continue
+                match = re.match(rf"Audit seal:\s*({_SEAL_RE})\s*$", line)
+                if match:
+                    current["audit_seal"] = match.group(1).lower()
     complete = [
         s
         for s in sections
@@ -246,34 +257,26 @@ def verify_document(request):
     return Response(_verify_pdf_bytes(pdf_bytes))
 
 
-def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
-    """Run the five checks against PDF bytes; return the verdict dict.
+def _verify_claims(
+    document_id: str, sections: list[dict], file_sha256: str
+) -> dict:
+    """Run the trail checks for extracted certificate sections.
 
-    Shared by the upload endpoint and the stored-file endpoint: the
-    checks never look at where the bytes came from, only at the
-    bytes and the audit trail. Checks, in order: (a) parseable PDF
-    with a SignSeen certificate page; (b) the claimed document /
-    sessions exist in the trail; (c) the claimed seal equals the
-    stored document.sealed event hash; (d) the audit chain
-    recomputes clean; (e) the bytes' SHA-256 equals the
-    sealed_file.recorded hash - i.e. the file is byte-identical to
-    the sealed file.
+    Shared by the upload endpoint and the hash-only endpoint (#267):
+    the checks never look at where the sections came from, only at
+    the sections, the file hash, and the audit trail. Checks, in
+    order: (b) the claimed document exists in the trail; the claimed
+    seal equals the stored document.sealed hash; (a2) scoping to the
+    pages after the recorded original page count, when one was
+    recorded - a file sealed twice is read as the second seal only;
+    (b2) the claimed sessions exist in the trail; (c) the scoped
+    seal equals the stored document.sealed hash; (d) every audit
+    chain for the document recomputes clean; (e) the file hash
+    equals the sealed_file.recorded hash - i.e. the file is
+    byte-identical to the sealed file. `sections` must be in page
+    order; the claim is the last section, the most recent
+    certificate in the file.
     """
-    file_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-
-    # (a) Parseable PDF with a SignSeen certificate page. This first
-    # pass only identifies the claimed document: the most recent
-    # certificate in the file is the one appended last, so the last
-    # section names the claim - a file sealed twice carries two
-    # certificates, and only the second one is this file's seal
-    # (#222). The scoped pass below is the authoritative extraction
-    # once the trail is known.
-    sections = _extract_certificate(pdf_bytes)
-    if not sections:
-        return {"valid": False, "reason": REASON_NOT_SIGNSEEN}
-    document_id = sections[-1]["document_id"]
-    claimed_seal = sections[-1]["audit_seal"]
-
     # (b) The claimed document exists in the trail.
     doc = Document.objects.filter(pk=document_id).first()
     if doc is None:
@@ -288,7 +291,7 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
         .order_by("created_at")
         .first()
     )
-    if sealed is None or claimed_seal != sealed.hash:
+    if sealed is None or sections[-1]["audit_seal"] != sealed.hash:
         return {"valid": False, "reason": REASON_SEAL_MISMATCH}
 
     # (a2) Scoped re-extraction (#222). The seal records how many
@@ -296,8 +299,11 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
     # after them - so a file sealed twice (an already-sealed PDF
     # sealed again) is read as the second seal only, never as the
     # two document IDs the whole file carries. When no count was
-    # recorded (a seal from before this was stored), the first pass
-    # stands: it already reads only the last certificate pages.
+    # recorded (a seal from before this was stored), the sections
+    # stand as extracted: they already come from only the last
+    # certificate pages. The upload path re-extracts from the
+    # recorded offset; the hash endpoint filters the client-supplied
+    # sections by the page each was found on - the same cut.
     recorded = (
         AuditEvent.objects.filter(
             session=sealed.session, event_type="sealed_file.recorded"
@@ -307,8 +313,8 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
     )
     page_count = recorded.payload.get("original_page_count") if recorded else None
     if isinstance(page_count, int) and page_count >= 0:
-        scoped = _extract_certificate(pdf_bytes, page_count)
-        if scoped is None:
+        scoped = [s for s in sections if s["page"] >= page_count]
+        if not scoped:
             # The trail says the certificate pages sit after page N,
             # but nothing there parses as a certificate: pages were
             # inserted or removed before them after sealing.
@@ -322,7 +328,6 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
         if len(scoped_seals) != 1:
             return {"valid": False, "reason": REASON_SEAL_MISMATCH}
         sections = scoped
-        claimed_seal = sections[0]["audit_seal"]
 
     # (b2) The claimed sessions exist in the trail.
     sessions = {}
@@ -335,7 +340,7 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
         sessions[section["session_id"]] = session
 
     # (c) The scoped seal equals the stored document.sealed hash.
-    if claimed_seal != sealed.hash:
+    if sections[0]["audit_seal"] != sealed.hash:
         return {"valid": False, "reason": REASON_SEAL_MISMATCH}
 
     # (d) Every audit chain for the document recomputes clean (#225).
@@ -358,6 +363,165 @@ def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
         "signed_at": _utc_timestamp(sealed.created_at),
         "signer_count": len(sections),
     }
+
+
+def _verify_pdf_bytes(pdf_bytes: bytes) -> dict:
+    """Run the five checks against PDF bytes; return the verdict dict.
+
+    Shared by the upload endpoint and the stored-file endpoint: the
+    checks never look at where the bytes came from, only at the
+    bytes and the audit trail. Checks, in order: (a) parseable PDF
+    with a SignSeen certificate page; (b) the claimed document /
+    sessions exist in the trail; (c) the claimed seal equals the
+    stored document.sealed event hash; (d) the audit chain
+    recomputes clean; (e) the bytes' SHA-256 equals the
+    sealed_file.recorded hash - i.e. the file is byte-identical to
+    the sealed file. The trail checks live in _verify_claims, which
+    the hash-only endpoint (#267) calls with client-extracted
+    sections, so both paths agree by construction.
+    """
+    file_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+
+    # (a) Parseable PDF with a SignSeen certificate page. This first
+    # pass only identifies the claimed document: the most recent
+    # certificate in the file is the one appended last, so the last
+    # section names the claim - a file sealed twice carries two
+    # certificates, and only the second one is this file's seal
+    # (#222).
+    sections = _extract_certificate(pdf_bytes)
+    if not sections:
+        return {"valid": False, "reason": REASON_NOT_SIGNSEEN}
+    document_id = sections[-1]["document_id"]
+
+    return _verify_claims(document_id, sections, file_sha256)
+
+
+# Hash-only verification (#267): the client-side path. The browser
+# parses the PDF, extracts the certificate claims, and hashes the
+# file locally - the document bytes never leave the device. This
+# endpoint receives only identifiers and hashes, and runs exactly
+# the same trail checks _verify_pdf_bytes runs. A hash is all the
+# server ever needed from the bytes: SHA-256 preimage resistance
+# means the recorded file hash identifies the sealed file as
+# strongly as the bytes themselves.
+_MAX_HASH_SECTIONS = 64
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_UUID_RE_COMPILED = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _parse_hash_claim(data) -> tuple[dict | None, str | None]:
+    """Validate a hash-only claim body.
+
+    Returns (claim, None) on success - claim is
+    {sections, file_sha256, total_pages} with sections in page
+    order - or (None, error message) when the shape is wrong. Only
+    the shape is validated here: a well-shaped claim that names no
+    real document is a verdict (not_a_signseen_document), never a
+    400. Signer names and emails are never part of a claim: the
+    server needs only IDs, seals, and hashes, so the client must
+    not send anything else.
+    """
+    if not isinstance(data, dict):
+        return None, "a JSON object is required"
+    sections = data.get("sections")
+    file_sha256 = data.get("file_sha256")
+    total_pages = data.get("total_pages")
+    if not isinstance(sections, list) or not sections:
+        return None, "sections must be a non-empty list"
+    if len(sections) > _MAX_HASH_SECTIONS:
+        return None, "too many certificate sections"
+    if not isinstance(file_sha256, str) or not _HEX64_RE.match(file_sha256):
+        return None, "file_sha256 must be a 64-character hex digest"
+    if not isinstance(total_pages, int) or isinstance(total_pages, bool):
+        return None, "total_pages must be an integer"
+    if total_pages <= 0:
+        return None, "total_pages must be positive"
+    parsed = []
+    for section in sections:
+        if not isinstance(section, dict):
+            return None, "each section must be an object"
+        document_id = section.get("document_id")
+        session_id = section.get("session_id")
+        audit_seal = section.get("audit_seal")
+        page = section.get("page")
+        if (
+            not isinstance(document_id, str)
+            or not _UUID_RE_COMPILED.match(document_id)
+        ):
+            return None, "each section needs a document_id UUID"
+        if (
+            not isinstance(session_id, str)
+            or not _UUID_RE_COMPILED.match(session_id)
+        ):
+            return None, "each section needs a session_id UUID"
+        if not isinstance(audit_seal, str) or not _HEX64_RE.match(audit_seal):
+            return None, "each section needs a 64-character hex audit seal"
+        if (
+            not isinstance(page, int)
+            or isinstance(page, bool)
+            or page < 0
+            or page >= total_pages
+        ):
+            return None, "each section needs a page inside the document"
+        parsed.append(
+            {
+                "document_id": document_id.lower(),
+                "session_id": session_id.lower(),
+                "audit_seal": audit_seal.lower(),
+                "page": page,
+            }
+        )
+    parsed.sort(key=lambda s: s["page"])
+    return (
+        {
+            "sections": parsed,
+            "file_sha256": file_sha256.lower(),
+            "total_pages": total_pages,
+        },
+        None,
+    )
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def verify_document_hash(request):
+    """Verify a document from a hash-only claim (public, no auth).
+
+    The client-side verification path (#267): the browser parsed
+    the PDF and hashed it locally, so no document bytes arrive
+    here - only the certificate claims (document / session IDs and
+    audit seals, with the page each was found on), the file's
+    SHA-256, and the page count. The verdict runs the same trail
+    checks as the upload endpoint, through _verify_claims, so the
+    two paths agree on the same document. The per-IP rate limits
+    apply exactly as on the upload endpoint, and malformed claims
+    are rejected before the limiter runs, consuming nothing.
+    """
+    claim, error = _parse_hash_claim(request.data)
+    if error is not None:
+        return _error(error)
+
+    limited_window = _rate_limited(_client_ip(request))
+    if limited_window == "minute":
+        return _error(
+            "You can only validate one document per minute.",
+            code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    if limited_window == "hour":
+        return _error(
+            "You can only validate 20 documents per hour - try again later.",
+            code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    sections = claim["sections"]
+    document_id = sections[-1]["document_id"]
+    return Response(
+        _verify_claims(document_id, sections, claim["file_sha256"])
+    )
 
 
 @api_view(["GET"])

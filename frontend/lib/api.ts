@@ -1148,6 +1148,32 @@ export function verifyDocument(file: File): Promise<VerifyVerdict> {
   );
 }
 
+/** Verify a document from a hash-only claim, without uploading it
+(#267). The browser parsed the PDF and hashed it locally; this
+sends only certificate IDs, seals, page numbers, and the file hash.
+The server runs the same trail checks as the upload endpoint and
+returns the same verdict shape. Public endpoint, no auth. */
+export interface HashVerifyClaim {
+  sections: {
+    document_id: string;
+    session_id: string;
+    audit_seal: string;
+    page: number;
+  }[];
+  file_sha256: string;
+  total_pages: number;
+}
+
+export function verifyDocumentHash(
+  claim: HashVerifyClaim,
+): Promise<VerifyVerdict> {
+  return req<VerifyVerdict>(
+    "/api/verify/hash/",
+    { method: "POST", body: JSON.stringify(claim) },
+    { auth: false },
+  );
+}
+
 /** Verify the stored sealed file for a document, from its page.
 
 Public endpoint, same verdict shape as the upload check: no file
