@@ -123,6 +123,13 @@ export default function AiInfoPage() {
           15 MB.
         </li>
         <li>
+          A versioned public API (/api/v1/, documented in the
+          repository&apos;s docs/openapi.yaml) accepts an API key:
+          create and send documents, check status, download the sealed
+          PDF, and cancel documents. Signing links are never exposed
+          through the API.
+        </li>
+        <li>
           If a Premium payment fails, premium features pause but
           documents are kept: the account is suspended for 180 days,
           then expires, and documents are removed 180 days after that.

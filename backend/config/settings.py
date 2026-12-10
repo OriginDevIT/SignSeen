@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.signing",
     "apps.billing",
+    "apps.publicapi",
 ]
 
 MIDDLEWARE = [
@@ -80,6 +81,11 @@ URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"
 VERIFY_RATE_LIMIT_ENABLED = (
     os.environ.get("VERIFY_RATE_LIMIT_ENABLED", "1") == "1"
 )
+# Public API rate limits (#260): per API key, fixed windows in the
+# cache (same pattern as the verify limiter). Env-overridable so a
+# deployment can raise them without a code change.
+API_KEY_RATE_LIMIT_MINUTE = _env_int("API_KEY_RATE_LIMIT_MINUTE", 100)
+API_KEY_RATE_LIMIT_HOUR = _env_int("API_KEY_RATE_LIMIT_HOUR", 5000)
 # Overall bound on a web-page render (issue #64): a slow page must fail
 # with a clean error well before the front proxy gives up (~100s).
 URL_RENDER_TIMEOUT_SECONDS = _env_int("URL_RENDER_TIMEOUT_SECONDS", 60)

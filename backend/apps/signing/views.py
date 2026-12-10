@@ -555,24 +555,23 @@ def document_detail(request, doc_id):
     )
 
 
-@api_view(["POST"])
-@parser_classes([JSONParser, FormParser, MultiPartParser])
-@authentication_classes([OptionalTokenAuthentication])
-def send_document(request, doc_id):
-    """Step 3 Send (#89): turn a draft into a pending document.
+def send_draft(doc, account):
+    """Shared send core (#89 web flow + #260 public API): turn a draft
+    into a pending document.
 
     Creates one session per signer in list order, links the placed
     fields to their sessions, flips the draft to PENDING, and emails
     each signer their link + the document. Nothing is emailed before
     this call - that is the point of the draft flow. The free tier's
     1-pending-document limit is enforced here, at send time.
+
+    Returns (sessions, None) on success, or (None, error_response)
+    when a limit or the signer list blocks the send. The caller
+    checks draft ownership first; the transaction, field linking, and
+    invites live here so both callers send exactly the same way.
     """
-    doc = get_object_or_404(Document, pk=doc_id)
-    if not _is_draft_editor(request, doc):
-        return _error("only the sender can send this draft", 403)
     if doc.status != Document.Status.DRAFT:
-        return _error("only a draft can be sent", 409)
-    account = request.user if request.user.is_authenticated else None
+        return None, _error("only a draft can be sent", 409)
     is_premium = (
         account is not None
         and getattr(account, "is_authenticated", False)
@@ -581,7 +580,7 @@ def send_document(request, doc_id):
     try:
         signers = clean_signer_list(doc.signer_list, doc.sender_email, is_premium)
     except ValueError as exc:
-        return _error(str(exc))
+        return None, _error(str(exc))
     # Sequential mode: the sender countersigns last.
     if doc.signing_mode == Document.SigningMode.SEQUENTIAL:
         sender = doc.sender_email.strip().lower()
@@ -590,14 +589,14 @@ def send_document(request, doc_id):
         )
     max_ref = max((f.signer_index for f in doc.fields.all()), default=-1)
     if max_ref >= len(signers):
-        return _error(
+        return None, _error(
             "some fields are assigned to a signer that was removed - "
             "delete those fields or add the signer back"
         )
     try:
         check_pending_limit(account, doc.sender_email)
     except LimitExceeded as exc:
-        return _error(str(exc), 409)
+        return None, _error(str(exc), 409)
 
     with transaction.atomic():
         sessions = []
@@ -637,6 +636,28 @@ def send_document(request, doc_id):
                 send_signer_invite(doc, session)
             except Exception:
                 log.exception("signer-invite email failed")
+    return sessions, None
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def send_document(request, doc_id):
+    """Step 3 Send (#89): turn a draft into a pending document.
+
+    Creates one session per signer in list order, links the placed
+    fields to their sessions, flips the draft to PENDING, and emails
+    each signer their link + the document. Nothing is emailed before
+    this call - that is the point of the draft flow. The free tier's
+    1-pending-document limit is enforced here, at send time.
+    """
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_draft_editor(request, doc):
+        return _error("only the sender can send this draft", 403)
+    account = request.user if request.user.is_authenticated else None
+    sessions, err = send_draft(doc, account)
+    if err is not None:
+        return err
     return Response(
         {
             "document": DocumentSerializer(

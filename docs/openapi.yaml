@@ -1,0 +1,590 @@
+openapi: 3.0.3
+info:
+  title: SignSeen Public API
+  version: 1.0.0
+  description: |
+    The versioned public API for SignSeen: create documents, send them
+    for signature, track signer status, download the sealed PDF, and
+    cancel documents - all with an API key scoped to one account.
+
+    Authentication: an API key, created in the dashboard (API keys
+    section) or via the key management endpoints below. Send it as
+    `Authorization: Bearer ss_...` or as an `X-Api-Key: ss_...`
+    header. A key is shown once, at creation or rotation; only its
+    hash is stored, so a lost key cannot be recovered - revoke it and
+    create a new one.
+
+    The account is the identity: documents are owned by the key's
+    account, the sender email is the account's email, and the web
+    product's limits apply exactly as on the web (free: 2 signers per
+    document, 1 pending document, 100 MB storage, 3 drafts; premium:
+    up to 20 signers, 5 GB storage, 10 drafts). Signing links are
+    never exposed through this API: no response carries a session
+    token or signing URL. Signers use the links emailed to them, and
+    the sender signs through the web dashboard.
+
+    Rate limits apply per key: 100 requests per minute, 5000 per
+    hour. A limited request answers 429 with an `error` message.
+
+    Errors always have the shape `{"error": "message"}`. A failed or
+    revoked key answers 401 with the generic message `invalid API
+    key` - no account detail ever leaks through authentication.
+    Versioning: the path carries the version (`/api/v1/`). Breaking
+    changes ship as a new version; v1 stays stable.
+servers:
+  - url: https://getsignseen.com/api/v1
+    description: Hosted service
+  - url: http://localhost:8000/api/v1
+    description: Local development
+tags:
+  - name: Documents
+    description: Document lifecycle through the public API.
+  - name: API keys
+    description: >-
+      Key management. These endpoints use the account's web login
+      (session / DRF token), never an API key, so a leaked key cannot
+      mint more keys. They live under /api/auth/, outside the /api/v1/
+      version prefix.
+security:
+  - ApiKeyAuth: []
+paths:
+  /api/v1/documents/:
+    get:
+      tags: [Documents]
+      summary: List the account's documents
+      parameters:
+        - name: status
+          in: query
+          description: Filter by document status.
+          schema:
+            type: string
+            enum: [draft, pending, signed, expired, cancelled]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Paginated list of the account's documents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Documents]
+      summary: Create a document from an upload
+      description: >-
+        Creates a draft (no sessions, no emails yet). Send it with
+        POST .../send/ once the signers are set. The sender email
+        defaults to the account's email; a different sender_email is
+        rejected. PDF, DOC, and DOCX uploads, 25 MB max. An
+        already-sealed file is rejected.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [title, file, signers]
+              properties:
+                title:
+                  type: string
+                  example: NDA - Acme Corp
+                file:
+                  type: string
+                  format: binary
+                sender_email:
+                  type: string
+                  format: email
+                  description: Defaults to the account's email.
+                signers:
+                  type: string
+                  description: >-
+                    JSON list of {"name", "email"} objects, in signing
+                    order. Free: 1-2 signers, and a second signer must
+                    be the sender. Premium: 1-20 signers.
+                  example: '[{"name": "Jane", "email": "jane@example.com"}]'
+                signing_mode:
+                  type: string
+                  enum: [sequential, parallel]
+                  default: sequential
+                  description: Sequential signing is premium; free accounts are forced to parallel.
+                photo_required:
+                  type: boolean
+                  default: false
+                  description: Premium only; ignored for free accounts.
+      responses:
+        "201":
+          description: Draft created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/LimitExceeded"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/:
+    get:
+      tags: [Documents]
+      summary: Get a document and its signer status
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The document, with per-signer status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/send/:
+    post:
+      tags: [Documents]
+      summary: Send a draft for signature
+      description: >-
+        Creates one signing session per signer, in list order, flips
+        the draft to pending, and emails each signer their signing
+        link. The response carries signer status, never the links.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "201":
+          description: Document sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, signers]
+                properties:
+                  document:
+                    $ref: "#/components/schemas/Document"
+                  signers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Signer"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LimitExceeded"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/signers/:
+    get:
+      tags: [Documents]
+      summary: List a document's signers and their status
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: Per-signer status, in signing order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Signer"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/sealed/:
+    get:
+      tags: [Documents]
+      summary: Download the sealed PDF
+      description: >-
+        Available once the document is signed. Before the seal there
+        is no final file, so a draft, pending, expired, or cancelled
+        document answers 409.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The sealed PDF.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The document is not signed yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/cancel/:
+    post:
+      tags: [Documents]
+      summary: Cancel (void) a draft or pending document
+      description: >-
+        Pending sessions are expired with the document, so no signing
+        link survives the cancel. A signed, expired, or
+        already-cancelled document cannot be cancelled.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The cancelled document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The document cannot be cancelled in its current status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/auth/api-keys/:
+    get:
+      tags: [API keys]
+      summary: List the account's API keys
+      description: >-
+        The raw key is never returned here - only the prefix, name,
+        and timestamps. Use the account's web login for this endpoint.
+      security:
+        - WebAuth: []
+      responses:
+        "200":
+          description: The account's keys, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [API keys]
+      summary: Create an API key
+      description: >-
+        The raw key is returned once, in this response only - copy it
+        now, it cannot be recovered. At most 10 active keys per
+        account.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 120
+                  example: CI runner
+      responses:
+        "201":
+          description: Key created; the `key` field is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The account already has 10 active keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/api-keys/{key_id}/revoke/:
+    post:
+      tags: [API keys]
+      summary: Revoke an API key
+      description: The key stops working immediately.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "200":
+          description: The revoked key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The key is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/api-keys/{key_id}/rotate/:
+    post:
+      tags: [API keys]
+      summary: Rotate an API key
+      description: >-
+        Revokes the old key and mints a replacement with the same
+        name, in one call. The new raw key is returned once, in this
+        response only. A revoked key cannot be rotated.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "201":
+          description: Replacement key created; the `key` field is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyCreated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The key is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        API key, sent as `Authorization: Bearer ss_...`. An
+        `X-Api-Key: ss_...` header is accepted as an alternative.
+    WebAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        The account's web login: a DRF token
+        (`Authorization: Token ...`) or a session. Key management
+        only - API keys never authenticate these endpoints.
+  parameters:
+    DocId:
+      name: doc_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KeyId:
+      name: key_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: The request was invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing, invalid, or revoked API key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: invalid API key
+    NotFound:
+      description: >-
+        No such document or key for this account. A document or key
+        owned by another account answers the same 404.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    LimitExceeded:
+      description: A plan limit blocks the action.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Per-key rate limit exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: API rate limit exceeded - try again later
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: invalid API key
+    Signer:
+      type: object
+      required: [id, signer_name, signer_email, status, order, signed_at, usable, waiting]
+      properties:
+        id:
+          type: string
+          format: uuid
+        signer_name:
+          type: string
+        signer_email:
+          type: string
+          format: email
+        status:
+          type: string
+          enum: [pending, signed, expired]
+        order:
+          type: integer
+          description: Position in the signing order (0-based).
+        signed_at:
+          type: string
+          format: date-time
+          nullable: true
+        usable:
+          type: boolean
+          description: True when the signer can sign now (pending, unexpired, and their turn in a sequential flow).
+        waiting:
+          type: boolean
+          description: True when an earlier signer in the sequence has not signed yet.
+    Document:
+      type: object
+      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signer_list, signers, sealed_available, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          type: string
+          enum: [draft, pending, signed, expired, cancelled]
+        source:
+          type: string
+          enum: [upload, url]
+        original_filename:
+          type: string
+        sender_email:
+          type: string
+          format: email
+        signing_mode:
+          type: string
+          enum: [sequential, parallel]
+        photo_required:
+          type: boolean
+        signer_list:
+          type: array
+          description: The signer list, in signing order.
+          items:
+            type: object
+            required: [name, email]
+            properties:
+              name:
+                type: string
+              email:
+                type: string
+                format: email
+        signers:
+          type: array
+          description: Per-signer status; empty while the document is a draft.
+          items:
+            $ref: "#/components/schemas/Signer"
+        sealed_available:
+          type: boolean
+          description: True once the document is signed and the sealed PDF can be downloaded.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DocumentList:
+      type: object
+      required: [documents, page, page_size, total]
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Document"
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+    ApiKey:
+      type: object
+      required: [id, name, key_prefix, last_used_at, revoked_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key_prefix:
+          type: string
+          description: First 12 characters of the key, for identification. The full key is never returned after creation.
+          example: ss_AbCdEfGhIj
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    ApiKeyCreated:
+      allOf:
+        - $ref: "#/components/schemas/ApiKey"
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: The full key, shown once. Copy it now - it cannot be recovered.
+              example: ss_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg
