@@ -13,10 +13,7 @@ no certificates to install.
 Feature-complete and in pre-launch hardening: accounts, freemium tiers
 with Stripe billing, multi-signer workflows, signing alerts, custom
 branding, document fields, and scripted end-to-end tests are all in.
-The staging deployment is live at
-[staging.getsignseen.com](https://staging.getsignseen.com). The
-production host, getsignseen.com, is not live yet - it will serve a
-coming-soon page first, then the full product at launch.
+The hosted service runs at [getsignseen.com](https://getsignseen.com).
 
 ## What it does
 
@@ -29,7 +26,7 @@ coming-soon page first, then the full product at launch.
   so tampering is detectable.
 - **Freemium**: free = 1 pending document, 30 days, 2 signers (the
   second signer must be you, the sender), 100 MB, attribution mark.
-  Premium adds storage (5 GB), multi-signer (up to 10 signers),
+  Premium adds storage (5 GB), multi-signer (up to 20 signers),
   status tracking + alerts, and custom branding.
 
 ## Quickstart (development)

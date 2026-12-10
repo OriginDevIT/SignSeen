@@ -33,7 +33,7 @@ type Step = 1 | 2 | 3 | "done";
 type Intake = "file" | "url";
 
 const FREE_MAX_SIGNERS = 2;
-const PREMIUM_MAX_SIGNERS = 10;
+const PREMIUM_MAX_SIGNERS = 20;
 
 function readQuery(): { draftId: string | null; sentId: string | null; step: Step } {
   if (typeof window === "undefined") {
@@ -717,7 +717,7 @@ export default function SendPage() {
                         >
                           Upgrade
                         </UpgradeAction>{" "}
-                        for up to 10 signers.
+                        for up to 20 signers.
                       </>
                     )}
                 </p>

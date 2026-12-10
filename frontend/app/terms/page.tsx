@@ -112,7 +112,7 @@ export default function TermsPage() {
         </li>
         <li>
           <strong>Premium:</strong> $5/month or $50/year, billed through
-          Stripe. Premium adds document storage (5 GB), up to 10 signers
+          Stripe. Premium adds document storage (5 GB), up to 20 signers
           per document with sequential signing, the option to require a
           witness photo, status tracking and expiry alerts, a higher
           draft limit (10 drafts instead of 3 on the free tier), custom
