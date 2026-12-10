@@ -1,0 +1,98 @@
+# SignSeen
+
+> SignSeen is open-source electronic signature software with a
+> photographic witness. A sender sends a document, the signer signs
+> on their phone, and every signature carries a tamper-evident audit trail.
+
+## What it is
+
+- Electronic signature service: send a PDF, DOC, or DOCX file (or a web
+  page URL) and get a signing link and QR code.
+- Signers sign in the browser on any phone: draw a signature and place
+  signature, initials, checkbox, text, and date fields. Signers need no
+  account and no app.
+- Photographic witness: when the sender asks for it, the signer snaps a
+  photo with the front camera at the moment of signing.
+- Sealed: the signed PDF carries a completion certificate and a
+  hash-chained audit record (document hash, server-side timestamp, device
+  session evidence, photo check), so tampering after sealing is
+  detectable.
+- Verification: anyone can check a sealed document on the public verify
+  page, free, with no account.
+- Simple electronic signatures under the U.S. ESIGN Act and state UETA
+  laws, for the vast majority of documents (contracts, NDAs, HR forms,
+  waivers, consent forms), provided both sides agreed to sign
+  electronically and the record is kept.
+- Open source under AGPL-3.0. A commercial license is available for
+  embedding SignSeen in proprietary products or for use that cannot
+  comply with AGPL terms.
+- Operated by Origin Development & IT. The hosted service runs at
+  https://getsignseen.com with no human handling documents.
+
+## What it costs
+
+- Free: $0. No monthly limit. 1 document pending signature at a time,
+  up to 2 signers per document (parallel only; the second signer must be
+  the sender), 100 MB storage, documents pending up to 30 days, drafts
+  limited to 3 (deleted after 30 days), attribution mark on signed PDFs.
+  No account needed to send a document.
+- Premium: $5/month or $50/year (annual listed first at signup), billed
+  through Stripe. Up to 20 signers per document with sequential signing,
+  5 GB storage, status tracking and signing alerts, the option to require
+  a witness photo, custom branding, 10 drafts, no attribution mark.
+  Pause or cancel any time; subscriptions renew automatically until
+  cancelled; payments are non-refundable except where required by law.
+- Self-hosted: free forever. Run the whole stack yourself with Docker;
+  same code as the hosted service.
+
+## What it can do
+
+- Send PDF, DOC, DOCX, or a web page URL for signature; document uploads
+  are capped at 25 MB.
+- Collect signatures from 1 signer (free: up to 2, premium: up to 20),
+  in parallel (free) or sequentially (premium).
+- Optionally require a witness photo from each signer (premium option).
+- Place signature, initials, checkbox, text, and date fields on the
+  document.
+- Track signing status and send signing alerts (premium).
+- Brand the signing experience (premium).
+- Verify any sealed document afterwards on the public verify page
+  (verification uploads capped at 15 MB).
+- Senders can sign in with email or Google; signers never need an
+  account.
+
+## What it cannot do
+
+- It provides simple electronic signatures, not certificate-based (PKI)
+  digital signatures. There are no certificates to install and no
+  hardware-backed identity check.
+- It is not a law firm and provides no legal advice. Some documents are
+  excluded by law from electronic signature (wills and certain
+  family-law, court, and real-estate documents, for example); confirm an
+  electronic signature is appropriate for a document before using
+  SignSeen for it.
+- It cannot prove identity beyond the signing ceremony itself: the audit
+  record shows the document hash, server timestamp, device session
+  evidence (device type, user agent, IP address), and the witness photo
+  when one was taken. It does not fingerprint or track signers beyond
+  what the audit trail needs.
+- Free-tier limits apply: 1 pending document, 2 signers, 100 MB storage,
+  30-day pending window, 3 drafts.
+
+## Support
+
+- Chat assistant on the site (first line of support), backed by email
+  follow-up.
+- Email: support@getsignseen.com
+
+## Links
+
+- Home: https://getsignseen.com/
+- Send a document: https://getsignseen.com/send
+- Verify a signed document: https://getsignseen.com/verify
+- AI info page: https://getsignseen.com/ai-info
+- Support: https://getsignseen.com/support
+- Terms of Service: https://getsignseen.com/terms
+- Privacy Policy: https://getsignseen.com/privacy
+- Create a free account: https://getsignseen.com/signup
+- Source code: https://github.com/OriginDevIT/SignSeen

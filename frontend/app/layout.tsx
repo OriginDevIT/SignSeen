@@ -33,6 +33,14 @@ export default function RootLayout({
           }
         `}</style>
         <footer style={{ textAlign: "center", padding: "1.5rem 1rem 2rem" }}>
+          <nav
+            aria-label="Site"
+            style={{ marginBottom: "0.75rem", fontSize: "0.9rem" }}
+          >
+            <a href="/support">Support</a> · <a href="/terms">Terms</a>{" "}
+            · <a href="/privacy">Privacy</a> ·{" "}
+            <a href="/ai-info">AI info</a>
+          </nav>
           <a
             className="odit-attribution"
             href="https://origindev.com"

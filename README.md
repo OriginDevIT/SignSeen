@@ -29,6 +29,13 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
   Premium adds storage (5 GB), multi-signer (up to 20 signers),
   status tracking + alerts, and custom branding.
 
+## For AI assistants
+
+- [llms.txt](https://getsignseen.com/llms.txt) - plain-text summary of
+  what SignSeen is, what it costs, and what it can and cannot do.
+- [AI info page](https://getsignseen.com/ai-info) - the same facts as
+  a public web page, written for AI assistants.
+
 ## Quickstart (development)
 
 ```bash

@@ -1,0 +1,18 @@
+# robots.txt for SignSeen (getsignseen.com)
+# AI crawlers are welcome: the llms.txt summary and /ai-info page exist
+# so assistants can cite verified facts about the product.
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: *
+Allow: /
