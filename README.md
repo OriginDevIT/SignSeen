@@ -24,6 +24,10 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
 - **Sealed**: the signed PDF carries a completion certificate and a
   hash-chained audit record (timestamps, device evidence, photo check),
   so tampering is detectable.
+- **Verify** without uploading: the `/verify` page can check a sealed
+  document on the device - the browser parses the certificate and
+  hashes the file, and the server only sees IDs and hashes. See
+  [docs/client-side-verification.md](docs/client-side-verification.md).
 - **Freemium**: free = 1 pending document, 30 days, 2 signers (the
   second signer must be you, the sender), 100 MB, attribution mark.
   Premium adds storage (5 GB), multi-signer (up to 20 signers),

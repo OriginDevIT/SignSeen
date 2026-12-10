@@ -19,6 +19,7 @@ import {
   updateWebhook,
   uploadDocument,
   verifyDocument,
+  verifyDocumentHash,
 } from "./api";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -979,6 +980,57 @@ describe("verifyDocument", () => {
     });
     await expect(verifyDocument(file)).rejects.toMatchObject({
       status: 429,
+    });
+  });
+});
+
+describe("verifyDocumentHash", () => {
+  const claim = {
+    sections: [
+      {
+        document_id: "11111111-1111-1111-1111-111111111111",
+        session_id: "22222222-2222-2222-2222-222222222222",
+        audit_seal: "a".repeat(64),
+        page: 1,
+      },
+    ],
+    file_sha256: "b".repeat(64),
+    total_pages: 2,
+  };
+
+  it("posts the claim as JSON to /api/verify/hash/ with no auth header", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        valid: true,
+        document_title: "Contract",
+        signed_at: "2026-11-11T18:02:30Z",
+        signer_count: 1,
+      }),
+    );
+    const result = await verifyDocumentHash(claim);
+    expect(result.valid).toBe(true);
+    expect(result.signer_count).toBe(1);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/verify/hash/");
+    expect(init?.method).toBe("POST");
+    // req() always passes a real Headers instance; the RequestInit
+    // type is wider, so narrow it for the assertion.
+    const headers = init?.headers as Headers | undefined;
+    expect(headers?.get("Content-Type")).toBe("application/json");
+    expect(JSON.parse(init?.body as string)).toEqual(claim);
+    expect(headers?.get("Authorization")).toBeNull();
+  });
+
+  it("throws an ApiError carrying the server message and status", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ error: "sections must be a non-empty list" }, 400),
+    );
+    await expect(
+      verifyDocumentHash({ ...claim, sections: [] }),
+    ).rejects.toMatchObject({
+      message: "sections must be a non-empty list",
+      status: 400,
     });
   });
 });

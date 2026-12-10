@@ -80,6 +80,15 @@ urlpatterns = [
     # Public document verification (#74): anyone can upload a PDF and
     # check whether this system sealed it. No auth, no storage.
     path("verify/", verify.verify_document, name="verify-document"),
+    # Hash-only verification (#267): the client-side path. The
+    # browser parses the PDF and hashes it locally, so no document
+    # bytes arrive here - only certificate claims and the file hash.
+    # Same verdict, same trail checks as the upload endpoint.
+    path(
+        "verify/hash/",
+        verify.verify_document_hash,
+        name="verify-document-hash",
+    ),
     # Verify the stored sealed file for a document (#212): the same
     # checks, run against the file on disk, shown on the document
     # page. No auth; the document UUID is already the public
