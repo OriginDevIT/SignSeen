@@ -73,6 +73,15 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 # email+IP inside the window before the login endpoint answers 429.
 LOGIN_MAX_FAILED_ATTEMPTS = _env_int("LOGIN_MAX_FAILED_ATTEMPTS", 10)
 LOGIN_FAILURE_WINDOW_SECONDS = _env_int("LOGIN_FAILURE_WINDOW_SECONDS", 900)
+# Two-step authentication (apps.accounts.two_step, #264): a sign-in
+# challenge token (issued after the first factor checks out) lives
+# this long, and allows this many second-factor attempts before it
+# is invalidated and the sign-in must start over. TWO_STEP_ENCRYPTION_KEY,
+# when set, is the Fernet key that encrypts stored TOTP secrets;
+# otherwise the key is derived from SECRET_KEY.
+TWO_STEP_CHALLENGE_TTL_SECONDS = _env_int("TWO_STEP_CHALLENGE_TTL_SECONDS", 600)
+TWO_STEP_MAX_CHALLENGE_ATTEMPTS = _env_int("TWO_STEP_MAX_CHALLENGE_ATTEMPTS", 5)
+TWO_STEP_ENCRYPTION_KEY = os.environ.get("TWO_STEP_ENCRYPTION_KEY", "")
 # SSRF guard escape hatch for local development only (issue #39).
 URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"
 # Public verification rate limiting (#74): 1/min, 7/hour per IP.

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { login } from "../../lib/api";
+import { completeTwoStepLogin, login } from "../../lib/api";
 import HomeHeader from "../../components/HomeHeader";
 import GoogleSignIn from "../../components/GoogleSignIn";
 import PasswordInput from "../../components/PasswordInput";
@@ -49,16 +49,46 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Second step of sign-in for a two-step account (#264): the
+  // challenge token from the password step, redeemed with a TOTP
+  // code (or a recovery code) from the authenticator app.
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setBusy(true);
     try {
-      await login(email.trim(), password);
-      router.push("/dashboard");
+      const result = await login(email.trim(), password);
+      if ("two_step_required" in result) {
+        setChallengeToken(result.challenge_token);
+      } else {
+        router.push("/dashboard");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitSecondStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!challengeToken) return;
+    setError("");
+    setBusy(true);
+    try {
+      await completeTwoStepLogin(
+        challengeToken,
+        useRecoveryCode
+          ? { recovery_code: code.trim() }
+          : { code: code.trim() }
+      );
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verification failed");
       setBusy(false);
     }
   };
@@ -70,6 +100,63 @@ export default function LoginPage() {
       </div>
       <main style={card}>
       <h1 style={{ margin: 0 }}>Log in</h1>
+      {challengeToken ? (
+        <>
+          <p style={{ opacity: 0.6, margin: 0 }}>
+            Two-step authentication is on for this account. Enter the
+            code from your authenticator app.
+          </p>
+          <form
+            onSubmit={submitSecondStep}
+            style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}
+          >
+            <input
+              type="text"
+              required
+              placeholder={
+                useRecoveryCode ? "Recovery code" : "6-digit code"
+              }
+              autoComplete="one-time-code"
+              inputMode={useRecoveryCode ? "text" : "numeric"}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              style={input}
+            />
+            {error && <p style={{ color: "#b91c1c", margin: 0 }}>{error}</p>}
+            <button type="submit" disabled={busy} style={button}>
+              {busy ? "Verifying…" : "Verify and log in"}
+            </button>
+          </form>
+          <p style={{ fontSize: "0.9rem", opacity: 0.7, margin: 0 }}>
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                setUseRecoveryCode(!useRecoveryCode);
+                setCode("");
+                setError("");
+              }}
+            >
+              {useRecoveryCode
+                ? "Use an authenticator code instead"
+                : "Lost your authenticator? Use a recovery code"}
+            </a>
+            {" · "}
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                setChallengeToken(null);
+                setCode("");
+                setError("");
+              }}
+            >
+              Back to password
+            </a>
+          </p>
+        </>
+      ) : (
+        <>
       <p style={{ opacity: 0.6, margin: 0 }}>
         Accounts are for senders who keep a document library. Signers never
         need one.
@@ -101,6 +188,8 @@ export default function LoginPage() {
         {" · "}
         <a href="/signup">Create an account</a>
       </p>
+        </>
+      )}
     </main>
   </>
   );

@@ -285,6 +285,9 @@ describe("auth", () => {
     );
     setAuthToken(null);
     const result = await login("a@example.com", "longpassword1");
+    if (!("account" in result)) {
+      throw new Error("expected a session token, got a two-step challenge");
+    }
     expect(result.account.email).toBe("a@example.com");
     expect(getAuthToken()).toBe("tok-abc");
     const [, init] = vi.mocked(fetch).mock.calls[0];
@@ -720,6 +723,9 @@ describe("loginWithGoogle", () => {
       })
     );
     const result = await loginWithGoogle("google-id-token-123");
+    if (!("account" in result)) {
+      throw new Error("expected a session token, got a two-step challenge");
+    }
     expect(result.account.email).toBe("g@example.com");
     expect(getAuthToken()).toBe("tok-google");
     const [url, init] = vi.mocked(fetch).mock.calls[0];
@@ -728,6 +734,123 @@ describe("loginWithGoogle", () => {
       id_token: "google-id-token-123",
     });
     expect(init?.headers.get("Authorization")).toBeNull();
+  });
+});
+
+describe("two-step authentication (#264)", () => {
+  const store: Record<string, string> = {};
+  beforeEach(() => {
+    for (const k of Object.keys(store)) delete store[k];
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => store[k] ?? null,
+        setItem: (k: string, v: string) => {
+          store[k] = v;
+        },
+        removeItem: (k: string) => {
+          delete store[k];
+        },
+      },
+    });
+  });
+
+  it("login returns the challenge and stores no token for a two-step account", async () => {
+    const { login, getAuthToken, setAuthToken } = await import("./api");
+    setAuthToken(null);
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ two_step_required: true, challenge_token: "chal-1" })
+    );
+    const result = await login("a@example.com", "longpassword1");
+    expect(result).toEqual({
+      two_step_required: true,
+      challenge_token: "chal-1",
+    });
+    expect(getAuthToken()).toBeNull();
+  });
+
+  it("completeTwoStepLogin posts the challenge and code, then stores the token", async () => {
+    const { completeTwoStepLogin, getAuthToken, setAuthToken } = await import(
+      "./api"
+    );
+    setAuthToken(null);
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        token: "tok-2fa",
+        account: { id: "1", email: "a@example.com", tier: "free", is_premium: false },
+      })
+    );
+    const result = await completeTwoStepLogin("chal-1", { code: "123456" });
+    expect(result.account.email).toBe("a@example.com");
+    expect(getAuthToken()).toBe("tok-2fa");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/login/two-step/");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      challenge_token: "chal-1",
+      code: "123456",
+    });
+    expect(init?.headers.get("Authorization")).toBeNull();
+  });
+
+  it("completeTwoStepLogin can present a recovery code instead", async () => {
+    const { completeTwoStepLogin } = await import("./api");
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        token: "tok-2fa",
+        account: { id: "1", email: "a@example.com", tier: "free", is_premium: false },
+      })
+    );
+    await completeTwoStepLogin("chal-1", { recovery_code: "ABCD-EFGH-IJKL" });
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(JSON.parse(init?.body as string)).toEqual({
+      challenge_token: "chal-1",
+      recovery_code: "ABCD-EFGH-IJKL",
+    });
+  });
+
+  it("setup/confirm/disable/regenerate post to the two-step endpoints", async () => {
+    const {
+      confirmTwoStepSetup,
+      disableTwoStep,
+      regenerateRecoveryCodes,
+      startTwoStepSetup,
+    } = await import("./api");
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          secret: "JBSWY3DPEHPK3PXP",
+          otpauth_url: "otpauth://totp/SignSeen:a%40example.com",
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC"] })
+      )
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(
+        jsonResponse({ recovery_codes: ["DDDD-EEEE-FFFF"] })
+      );
+
+    const setup = await startTwoStepSetup();
+    expect(setup.secret).toBe("JBSWY3DPEHPK3PXP");
+    const confirm = await confirmTwoStepSetup("123456");
+    expect(confirm.recovery_codes).toHaveLength(1);
+    await disableTwoStep({ recovery_code: "AAAA-BBBB-CCCC" });
+    const regen = await regenerateRecoveryCodes("123456");
+    expect(regen.recovery_codes).toEqual(["DDDD-EEEE-FFFF"]);
+
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls[0][0]).toContain("/api/auth/two-step/setup/");
+    expect(calls[1][0]).toContain("/api/auth/two-step/confirm/");
+    expect(JSON.parse(calls[1][1]?.body as string)).toEqual({
+      code: "123456",
+    });
+    expect(calls[2][0]).toContain("/api/auth/two-step/disable/");
+    expect(JSON.parse(calls[2][1]?.body as string)).toEqual({
+      recovery_code: "AAAA-BBBB-CCCC",
+    });
+    expect(calls[3][0]).toContain("/api/auth/two-step/recovery-codes/");
+    expect(JSON.parse(calls[3][1]?.body as string)).toEqual({
+      code: "123456",
+    });
   });
 });
 

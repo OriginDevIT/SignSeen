@@ -663,12 +663,21 @@ export interface AccountInfo {
   is_premium: boolean;
   alerts_enabled: boolean;
   billing_status: "active" | "suspended" | "paused" | "expired";
+  /** Two-step authentication (#264): a TOTP second factor is on. */
+  two_step_enabled: boolean;
 }
 
 interface AuthResult {
   token: string;
   account: AccountInfo;
 }
+
+/** A sign-in answer: either the session token, or - for a two-step
+ * account - a challenge token the second factor must be presented
+ * with (see completeTwoStepLogin). */
+export type LoginResult =
+  | AuthResult
+  | { two_step_required: true; challenge_token: string };
 
 export async function signup(
   email: string,
@@ -691,16 +700,41 @@ export async function signup(
   return result;
 }
 
+/** Password sign-in. For a two-step account the result carries a
+ * challenge token instead of a session token - present it with the
+ * second factor via completeTwoStepLogin. No token is stored until
+ * the second factor checks out. */
 export async function login(
   email: string,
   password: string
-): Promise<AuthResult> {
-  const result = await req<AuthResult>(
+): Promise<LoginResult> {
+  const result = await req<LoginResult>(
     "/api/auth/login/",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
+    },
+    { auth: false }
+  );
+  if ("token" in result) setAuthToken(result.token);
+  return result;
+}
+
+/** Second step of sign-in for a two-step account (#264): present
+ * the TOTP code from the authenticator app, or a single-use recovery
+ * code, with the challenge token from login/loginWithGoogle. On
+ * success the session token is stored, like a plain login. */
+export async function completeTwoStepLogin(
+  challengeToken: string,
+  input: { code?: string; recovery_code?: string }
+): Promise<AuthResult> {
+  const result = await req<AuthResult>(
+    "/api/auth/login/two-step/",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_token: challengeToken, ...input }),
     },
     { auth: false }
   );
@@ -710,9 +744,10 @@ export async function login(
 
 /** Sign up / log in with a Google ID token (verified server-side).
  * The account is keyed by the verified Google email, so this links to
- * an existing password account with the same email. */
-export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
-  const result = await req<AuthResult>(
+ * an existing password account with the same email. A two-step
+ * account answers with a challenge token, like password login. */
+export async function loginWithGoogle(idToken: string): Promise<LoginResult> {
+  const result = await req<LoginResult>(
     "/api/auth/google/",
     {
       method: "POST",
@@ -721,7 +756,7 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
     },
     { auth: false }
   );
-  setAuthToken(result.token);
+  if ("token" in result) setAuthToken(result.token);
   return result;
 }
 
@@ -745,6 +780,63 @@ export async function deleteAccount(): Promise<void> {
 
 export function myAccount(): Promise<AccountInfo> {
   return req<AccountInfo>("/api/auth/me/");
+}
+
+/* ------------------------------------------------------------------ */
+/* Two-step authentication (#264): TOTP setup, recovery codes,       */
+/* disable. The plaintext secret and recovery codes are shown once,  */
+/* at creation - the client must not store them anywhere.            */
+/* ------------------------------------------------------------------ */
+
+export interface TwoStepSetup {
+  /** The TOTP secret (base32), for manual entry in the
+   * authenticator app; otpauth_url is the same secret as a QR code. */
+  secret: string;
+  otpauth_url: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
+/** Start setup: returns the secret and otpauth:// URI to show as a
+ * QR code (or typed in by hand). The setup stays pending until
+ * confirmTwoStepSetup proves the code. */
+export function startTwoStepSetup(): Promise<TwoStepSetup> {
+  return req<TwoStepSetup>("/api/auth/two-step/setup/", { method: "POST" });
+}
+
+/** Finish setup with a code from the authenticator app. Returns the
+ * ten recovery codes - shown once, then never again. */
+export function confirmTwoStepSetup(code: string): Promise<RecoveryCodes> {
+  return req<RecoveryCodes>("/api/auth/two-step/confirm/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+}
+
+/** Disable two-step. Requires the second factor itself - a TOTP
+ * code, or a recovery code. */
+export function disableTwoStep(input: {
+  code?: string;
+  recovery_code?: string;
+}): Promise<void> {
+  return req<void>("/api/auth/two-step/disable/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+/** Mint a fresh set of recovery codes, replacing the old ones.
+ * Requires a current TOTP code; the new codes are returned once. */
+export function regenerateRecoveryCodes(code: string): Promise<RecoveryCodes> {
+  return req<RecoveryCodes>("/api/auth/two-step/recovery-codes/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
 }
 
 /* ------------------------------------------------------------------ */
