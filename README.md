@@ -160,6 +160,26 @@ uploaded documents are wiped on every redeploy - this path is for
 trying the app out, not for keeping signed documents. A
 fresh-account end-to-end deploy test has not been run yet.
 
+## Deploy the full stack to AWS
+
+AWS hosts the whole stack as one CloudFormation stack - the Django
+API and the Next.js web app as ECS Fargate services behind one
+Application Load Balancer, RDS Postgres, an EFS file system for
+uploaded documents, and the daily lifecycle jobs as scheduled jobs
+- defined in `aws/cloudformation.yaml` (see
+**[docs/aws.md](docs/aws.md)**). SMTP or Amazon SES for real mail,
+Stripe for premium, and Google sign-in are external services to
+provision first; without SMTP, signers receive no copies. About
+$65 a month at the smallest sizes (API 0.5 vCPU / 1 GB, web
+0.25 vCPU / 512 MB, load balancer, `db.t4g.micro`). Unlike
+DigitalOcean, documents survive redeploys here - they live on EFS,
+not on a container's disk. The stack serves plain HTTP unless a
+custom domain and ACM certificate are configured, and the images
+are built and pushed by hand after the stack exists. There is no
+Launch Stack button yet - it needs the template published to a
+public S3 URL first. A fresh-account end-to-end deploy test has not
+been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)
