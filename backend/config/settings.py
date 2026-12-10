@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.signing",
     "apps.billing",
     "apps.publicapi",
+    "apps.webhooks",
 ]
 
 MIDDLEWARE = [
@@ -86,6 +87,18 @@ VERIFY_RATE_LIMIT_ENABLED = (
 # deployment can raise them without a code change.
 API_KEY_RATE_LIMIT_MINUTE = _env_int("API_KEY_RATE_LIMIT_MINUTE", 100)
 API_KEY_RATE_LIMIT_HOUR = _env_int("API_KEY_RATE_LIMIT_HOUR", 5000)
+# Webhook deliveries (#261): seconds a receiver has to answer the
+# first attempt, failed attempts in a row before an endpoint is
+# auto-disabled, and total attempts per delivery (1 initial + 5
+# retries with backoff). WEBHOOK_ENCRYPTION_KEY, when set, is the
+# Fernet key that encrypts stored signing secrets; otherwise the
+# key is derived from SECRET_KEY (see apps.webhooks.crypto).
+WEBHOOK_DELIVERY_TIMEOUT = _env_int("WEBHOOK_DELIVERY_TIMEOUT", 5)
+WEBHOOK_MAX_CONSECUTIVE_FAILURES = _env_int(
+    "WEBHOOK_MAX_CONSECUTIVE_FAILURES", 5
+)
+WEBHOOK_MAX_ATTEMPTS = _env_int("WEBHOOK_MAX_ATTEMPTS", 6)
+WEBHOOK_ENCRYPTION_KEY = os.environ.get("WEBHOOK_ENCRYPTION_KEY", "")
 # Overall bound on a web-page render (issue #64): a slow page must fail
 # with a clean error well before the front proxy gives up (~100s).
 URL_RENDER_TIMEOUT_SECONDS = _env_int("URL_RENDER_TIMEOUT_SECONDS", 60)

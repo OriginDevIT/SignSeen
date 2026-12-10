@@ -870,6 +870,120 @@ export function rotateApiKey(keyId: string): Promise<ApiKeyCreated> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Webhooks (#261). Managed under the web login, never under an API   */
+/* key. The raw signing secret is returned only at creation (and      */
+/* rotation); lists carry the prefix only.                             */
+/* ------------------------------------------------------------------ */
+
+export const WEBHOOK_EVENT_TYPES = [
+  "document.sent",
+  "document.viewed",
+  "document.signed",
+  "document.completed",
+  "document.declined",
+  "document.expired",
+] as const;
+
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+export interface WebhookEndpointInfo {
+  id: string;
+  url: string;
+  events: WebhookEventType[];
+  /** First 12 characters of the signing secret, for identification. */
+  secret_prefix: string;
+  is_active: boolean;
+  disabled_at: string | null;
+  consecutive_failures: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A newly created (or rotated) endpoint: the only time the full
+ * signing secret is ever returned. Copy it now - it cannot be
+ * recovered. */
+export interface WebhookEndpointCreated extends WebhookEndpointInfo {
+  secret: string;
+}
+
+export interface WebhookDeliveryInfo {
+  id: string;
+  endpoint_id: string;
+  event_type: WebhookEventType;
+  event_id: string;
+  document_id: string | null;
+  /** The event payload that was sent. */
+  payload: Record<string, unknown>;
+  status: "pending" | "delivered" | "failed";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_status_code: number | null;
+  last_error: string;
+  delivered_at: string | null;
+  created_at: string;
+}
+
+export interface WebhookDeliveryList {
+  deliveries: WebhookDeliveryInfo[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export function listWebhooks(): Promise<WebhookEndpointInfo[]> {
+  return req<WebhookEndpointInfo[]>("/api/auth/webhooks/");
+}
+
+export function createWebhook(
+  url: string,
+  events: WebhookEventType[]
+): Promise<WebhookEndpointCreated> {
+  return req<WebhookEndpointCreated>("/api/auth/webhooks/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, events }),
+  });
+}
+
+export function updateWebhook(
+  endpointId: string,
+  patch: Partial<{
+    url: string;
+    events: WebhookEventType[];
+    is_active: boolean;
+  }>
+): Promise<WebhookEndpointInfo> {
+  return req<WebhookEndpointInfo>(`/api/auth/webhooks/${endpointId}/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteWebhook(endpointId: string): Promise<void> {
+  return req<void>(`/api/auth/webhooks/${endpointId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function rotateWebhookSecret(
+  endpointId: string
+): Promise<WebhookEndpointCreated> {
+  return req<WebhookEndpointCreated>(
+    `/api/auth/webhooks/${endpointId}/rotate/`,
+    { method: "POST" }
+  );
+}
+
+export function listWebhookDeliveries(
+  endpointId: string
+): Promise<WebhookDeliveryList> {
+  return req<WebhookDeliveryList>(
+    `/api/auth/webhooks/${endpointId}/deliveries/`
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Billing (Stripe; disabled server-side when unconfigured).            */
 /* ------------------------------------------------------------------ */
 

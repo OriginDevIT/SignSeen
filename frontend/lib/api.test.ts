@@ -3,12 +3,18 @@ import {
   createApiKey,
   createDocumentFromUrl,
   createSession,
+  createWebhook,
+  deleteWebhook,
   listApiKeys,
+  listWebhookDeliveries,
+  listWebhooks,
   mediaUrl,
   revokeApiKey,
   rotateApiKey,
+  rotateWebhookSecret,
   sessionDocumentUrl,
   submitSignature,
+  updateWebhook,
   uploadDocument,
   verifyDocument,
 } from "./api";
@@ -1084,5 +1090,120 @@ describe("API keys", () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(url).toContain("/api/auth/api-keys/key-1/rotate/");
     expect(init?.method).toBe("POST");
+  });
+});
+
+describe("Webhooks", () => {
+  const endpoint = {
+    id: "ep-1",
+    url: "https://example.com/hooks/signseen",
+    events: ["document.sent", "document.signed"],
+    secret_prefix: "whsec_AbCdEf",
+    is_active: true,
+    disabled_at: null,
+    consecutive_failures: 0,
+    created_at: "2026-12-10T00:00:00Z",
+    updated_at: "2026-12-10T00:00:00Z",
+  };
+
+  it("listWebhooks GETs /api/auth/webhooks/", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse([endpoint]));
+    const endpoints = await listWebhooks();
+    expect(endpoints).toHaveLength(1);
+    expect(endpoints[0].url).toBe("https://example.com/hooks/signseen");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/");
+    expect(init?.method).toBeUndefined();
+  });
+
+  it("createWebhook POSTs the URL and events as JSON", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse(
+        { ...endpoint, secret: "whsec_AbCdEfGhIjKlMnOpQrStUvWxYz" },
+        201
+      )
+    );
+    const created = await createWebhook("https://example.com/hooks/signseen", [
+      "document.sent",
+      "document.signed",
+    ]);
+    expect(created.secret).toBe("whsec_AbCdEfGhIjKlMnOpQrStUvWxYz");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      url: "https://example.com/hooks/signseen",
+      events: ["document.sent", "document.signed"],
+    });
+  });
+
+  it("updateWebhook PATCHes only the given fields", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ ...endpoint, is_active: false })
+    );
+    const updated = await updateWebhook("ep-1", { is_active: false });
+    expect(updated.is_active).toBe(false);
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/ep-1/");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(init?.body as string)).toEqual({ is_active: false });
+  });
+
+  it("deleteWebhook DELETEs the endpoint", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(null, { status: 204 })
+    );
+    await deleteWebhook("ep-1");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/ep-1/");
+    expect(init?.method).toBe("DELETE");
+  });
+
+  it("rotateWebhookSecret POSTs to the rotate endpoint and returns the new secret once", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        ...endpoint,
+        secret_prefix: "whsec_ZyXwVu",
+        secret: "whsec_ZyXwVuTsRqPoNmLkJiHgFeDcBa",
+      })
+    );
+    const rotated = await rotateWebhookSecret("ep-1");
+    expect(rotated.secret).toBe("whsec_ZyXwVuTsRqPoNmLkJiHgFeDcBa");
+    expect(rotated.secret_prefix).toBe("whsec_ZyXwVu");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/ep-1/rotate/");
+    expect(init?.method).toBe("POST");
+  });
+
+  it("listWebhookDeliveries GETs the endpoint delivery log", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        deliveries: [
+          {
+            id: "dl-1",
+            endpoint_id: "ep-1",
+            event_type: "document.sent",
+            event_id: "evt-1",
+            document_id: "doc-1",
+            payload: { type: "document.sent" },
+            status: "delivered",
+            attempts: 1,
+            next_attempt_at: null,
+            last_status_code: 200,
+            last_error: "",
+            delivered_at: "2026-12-10T00:01:00Z",
+            created_at: "2026-12-10T00:00:00Z",
+          },
+        ],
+        page: 1,
+        page_size: 50,
+        total: 1,
+      })
+    );
+    const log = await listWebhookDeliveries("ep-1");
+    expect(log.total).toBe(1);
+    expect(log.deliveries[0].status).toBe("delivered");
+    const [url] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/webhooks/ep-1/deliveries/");
   });
 });

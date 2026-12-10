@@ -440,6 +440,9 @@ def test_openapi_spec_matches_the_routes():
         concrete = path.replace(
             "{doc_id}", "00000000-0000-0000-0000-000000000000"
         ).replace("{key_id}", "00000000-0000-0000-0000-000000000000")
+        concrete = concrete.replace(
+            "{endpoint_id}", "00000000-0000-0000-0000-000000000000"
+        )
         match = resolve(concrete)
         assert match.func is not None, f"spec path {path} does not resolve"
     # Every v1 route is documented in the spec.

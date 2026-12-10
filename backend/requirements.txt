@@ -1,6 +1,7 @@
 asgiref==3.12.1
 brotli==1.2.0
 cffi==2.1.1
+cryptography==50.0.2
 cssselect2==0.10.1
 Django==5.2.18
 djangorestframework==3.18.3

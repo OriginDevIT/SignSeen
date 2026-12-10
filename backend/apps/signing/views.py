@@ -12,6 +12,7 @@ Signer flow (token-addressed, no account):
   GET  /api/sessions/<token>/                session + document info
   GET  /api/sessions/<token>/document/       the PDF to review
   POST /api/sessions/<token>/sign/           submit signature (+photo) -> sealed
+  POST /api/sessions/<token>/decline/        decline to sign (#261)
 """
 
 import base64
@@ -43,6 +44,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.authentication import OptionalTokenAuthentication
+from apps.webhooks.events import emit_event_after_commit
 
 from .hashing import next_event_hash, record_event, verify_chain
 from .convert import ConversionError, convert_office_to_pdf, render_url_to_pdf
@@ -636,6 +638,10 @@ def send_draft(doc, account):
                 send_signer_invite(doc, session)
             except Exception:
                 log.exception("signer-invite email failed")
+    # Webhook event (#261): the document is now pending signature.
+    # Deferred to commit (immediate here - the send transaction
+    # already committed), so a failed send emits nothing.
+    emit_event_after_commit("document.sent", doc)
     return sessions, None
 
 
@@ -1092,6 +1098,10 @@ def get_session(request, token):
             send_viewed_alert(session.document, session)
         except Exception:
             log.exception("viewed-alert email failed")
+        # Webhook event (#261): first view of a live pending session.
+        emit_event_after_commit(
+            "document.viewed", session.document, session
+        )
     return Response(SigningSessionSerializer(session).data)
 
 
@@ -1372,6 +1382,14 @@ def submit_signature(request, token):
                 },
             )
 
+    # Webhook events (#261): one per signer who signs, plus
+    # completed when this signature sealed the document. Deferred
+    # to commit (immediate here - the ceremony transaction already
+    # committed), so a failed submission emits nothing.
+    emit_event_after_commit("document.signed", doc, session)
+    if sealed is not None:
+        emit_event_after_commit("document.completed", doc, session)
+
     if sealed is not None:
         # Outside the transaction: email the signed copies (best-effort;
         # a mail failure must never fail a completed signing). Fires
@@ -1402,6 +1420,62 @@ def submit_signature(request, token):
             "document": DocumentSerializer(doc).data,
             "audit_seal": sealed.hash if sealed is not None else submitted.hash,
             "chain_valid": verify_chain(session),
+        }
+    )
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser])
+@authentication_classes([])
+def decline_session(request, token):
+    """Decline to sign (#261): the signer refuses the document.
+
+    Possession of the session token is the auth, like the sign
+    endpoint. A usable session becomes EXPIRED, so its signing link
+    is dead; the document itself stays pending for its other
+    signers, and the sender can still cancel it. A declined
+    sequential signer blocks the later signers in the sequence -
+    that is the signer's choice, and the sender sees it in the
+    document's signer status. An optional short reason (at most 500
+    characters) is recorded in the audit trail and in the
+    document.declined webhook payload. A session that is already
+    signed, expired, or not yet active cannot be declined.
+    """
+    session = get_object_or_404(SigningSession, token=token)
+    if not session.is_usable():
+        return _error(
+            "session is expired, already signed, or not yet active", 410
+        )
+    reason = request.data.get("reason")
+    if reason is not None:
+        if not isinstance(reason, str):
+            return _error("reason must be a string")
+        reason = reason.strip()
+        if len(reason) > 500:
+            return _error("reason must be at most 500 characters")
+    session.status = SigningSession.Status.EXPIRED
+    session.save(update_fields=["status"])
+    record_event(
+        session,
+        "session.declined",
+        {
+            "document_id": str(session.document_id),
+            "reason": reason or "",
+        },
+    )
+    emit_event_after_commit(
+        "document.declined", session.document, session, reason=reason or None
+    )
+    return Response(
+        {
+            "status": "declined",
+            "document_id": str(session.document_id),
+            "signer": {
+                "id": str(session.id),
+                "name": session.signer_name,
+                "email": session.signer_email,
+                "status": session.status,
+            },
         }
     )
 
