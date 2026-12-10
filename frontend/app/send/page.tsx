@@ -57,6 +57,11 @@ export default function SendPage() {
   const [includeMe, setIncludeMe] = useState(false);
   const [signingMode, setSigningMode] = useState<"sequential" | "parallel">("parallel");
   const [photoRequired, setPhotoRequired] = useState(false);
+  // Signing deadline (#266): a date, empty = the default (the
+  // signing links' 30-day expiry, applied at send). Reminders are
+  // on by default.
+  const [deadline, setDeadline] = useState("");
+  const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [pageUrl, setPageUrl] = useState("");
   const [draft, setDraft] = useState<DocumentInfo | null>(null);
@@ -156,6 +161,10 @@ export default function SendPage() {
         // a resumed draft keeps its list as-is.
         setSigningMode(doc.signing_mode);
         setPhotoRequired(doc.photo_required);
+        // A deadline is a date on the wire; the stored value is an
+        // ISO datetime, so only the date part feeds the input.
+        setDeadline(doc.signing_deadline ? doc.signing_deadline.slice(0, 10) : "");
+        setRemindersEnabled(doc.reminders_enabled ?? true);
         setStep(initialStep === 1 ? 1 : initialStep);
       })
       .catch(() => {
@@ -175,6 +184,12 @@ export default function SendPage() {
   }, [draft, step]);
 
   const maxSigners = isPremium ? PREMIUM_MAX_SIGNERS : FREE_MAX_SIGNERS;
+  // Signing deadline (#266): a date within the 30-day signing-link
+  // window; the browser enforces the range, the server re-checks it.
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const maxDeadlineIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
   // The "Send to me" checkbox adds the sender as a signer, so it
   // counts toward the same cap as a signer row. The sender's account
   // name (blank for older accounts) is the entry's name.
@@ -312,6 +327,8 @@ export default function SendPage() {
             title: title.trim(),
             signing_mode: signingMode,
             photo_required: photoRequired,
+            signing_deadline: deadline || "",
+            reminders_enabled: remindersEnabled,
             signers: cleaned,
           },
           getDraftToken(draft.id)
@@ -327,7 +344,9 @@ export default function SendPage() {
                 senderEmail.trim(),
                 signingMode,
                 photoRequired,
-                cleaned
+                cleaned,
+                deadline || null,
+                remindersEnabled
               )
             : await createDocumentFromUrl(
                 pageUrl.trim(),
@@ -335,7 +354,9 @@ export default function SendPage() {
                 senderEmail.trim(),
                 signingMode,
                 photoRequired,
-                cleaned
+                cleaned,
+                deadline || null,
+                remindersEnabled
               );
         if (created.draft_token) {
           setDraftToken(created.id, created.draft_token);
@@ -376,6 +397,8 @@ export default function SendPage() {
     setIncludeMe(false);
     setSigningMode("parallel");
     setPhotoRequired(false);
+    setDeadline("");
+    setRemindersEnabled(true);
     setFile(null);
     setPageUrl("");
     setTitle("");
@@ -812,6 +835,45 @@ export default function SendPage() {
               </span>
             )}
           </label>
+          <label style={{ display: "grid", gap: "0.35rem" }}>
+            Signing deadline
+            <input
+              type="date"
+              value={deadline}
+              min={todayIso}
+              max={maxDeadlineIso}
+              onChange={(e) => setDeadline(e.target.value)}
+              style={inputStyle}
+            />
+            <span style={{ fontSize: "0.9rem", opacity: 0.7 }}>
+              Optional - the last day signers can sign. Leave blank and
+              the links expire in 30 days. Signing links stop working
+              after the deadline.
+            </span>
+          </label>
+          <label
+            style={{
+              display: "flex",
+              gap: "0.5rem",
+              alignItems: "flex-start",
+              fontSize: "0.95rem",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={remindersEnabled}
+              onChange={(e) => setRemindersEnabled(e.target.checked)}
+              style={{ marginTop: "0.2rem" }}
+            />
+            <span>
+              Send automatic reminders{" "}
+              <span style={{ opacity: 0.6 }}>
+                (pending signers are reminded 7, 3, and 1 days before the
+                deadline)
+              </span>
+            </span>
+          </label>
           {draft ? (
             <p style={{ fontSize: "0.95rem", opacity: 0.75, margin: 0 }}>
               Document already uploaded
@@ -995,6 +1057,18 @@ export default function SendPage() {
             <div>
               <strong>Witness photo:</strong>{" "}
               {draft.photo_required ? "Required" : "Optional"}
+            </div>
+            <div>
+              <strong>Signing deadline:</strong>{" "}
+              {draft.signing_deadline
+                ? new Date(draft.signing_deadline).toLocaleDateString()
+                : "30 days from sending (default)"}
+            </div>
+            <div>
+              <strong>Reminders:</strong>{" "}
+              {draft.reminders_enabled
+                ? "On - pending signers are reminded 7, 3, and 1 days before the deadline"
+                : "Off"}
             </div>
             <div>
               <strong>Signers:</strong>
@@ -1193,8 +1267,12 @@ export default function SendPage() {
           ))}
           <p style={{ opacity: 0.6, fontSize: "0.9rem", margin: 0 }}>
             Each signer has been emailed their signing link and the
-            document to sign. Links expire in 30 days - no account
-            needed on their end.
+            document to sign.{" "}
+            {draft?.signing_deadline
+              ? `Links expire on ${new Date(
+                  draft.signing_deadline
+                ).toLocaleDateString()} - no account needed on their end.`
+              : "Links expire in 30 days - no account needed on their end."}
           </p>
           <p style={{ fontSize: "0.95rem", margin: 0 }}>
             <a href="/dashboard">View in dashboard</a>

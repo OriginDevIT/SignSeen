@@ -145,6 +145,59 @@ def send_signer_copy(document, session, audit_seal: str) -> None:
         _email_copy(document, audit_seal, signer_email)
 
 
+# ---------------------------------------------------------------------------
+# Signing reminders (#266): automatic nudges before the deadline.
+#
+# Schedule (documented in docs/deadlines-and-reminders.md): one email
+# per pending signer 7 days, 3 days, and 1 day before the document's
+# signing deadline. A milestone whose due date already passed when
+# the document was sent is skipped, never backfilled. Reminders are
+# not signature events: they write no audit event and emit no webhook
+# event - the SigningReminder rows are the history, and the sender
+# reads them through the reminders endpoint. Best-effort, like every
+# mail here: a failure is logged and the milestone is not stamped,
+# so the next run retries it.
+# ---------------------------------------------------------------------------
+
+# (milestone key, days before the deadline the email is due)
+REMINDER_MILESTONES = (("7d", 7), ("3d", 3), ("1d", 1))
+
+
+def send_signing_reminder(document, session, milestone: str) -> bool:
+    """Email one pending signer their deadline reminder.
+
+    Returns True when the email was accepted for delivery. The
+    caller stamps the SigningReminder row - never here, so a failed
+    send is retried on the next run instead of recorded as sent.
+    """
+    signer_email = (session.signer_email or "").strip()
+    if not signer_email or document.signing_deadline is None:
+        return False
+    deadline = document.signing_deadline.strftime("%Y-%m-%d")
+    signing_url = f"{settings.FRONTEND_URL}/s/{session.token}"
+    days = dict(REMINDER_MILESTONES)[milestone]
+    body = (
+        f"{session.signer_name or 'You'} are asked to sign "
+        f'"{document.title}" by {deadline}.\n\n'
+        f"Your signing link: {signing_url}\n\n"
+        f"This is a reminder sent {days} day{'s' if days != 1 else ''} "
+        "before the signing deadline. The link stops working after "
+        "the deadline."
+    )
+    msg = EmailMessage(
+        subject=f"Reminder: please sign {document.title} by {deadline}",
+        body=body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[signer_email],
+    )
+    try:
+        msg.send()
+    except Exception:
+        log.exception("failed to send signing reminder to %s", signer_email)
+        return False
+    return True
+
+
 def send_signer_invite(document, session) -> None:
     """Invite a pre-defined signer to their signing session (#13).
 

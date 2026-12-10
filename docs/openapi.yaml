@@ -139,6 +139,21 @@ paths:
                   type: boolean
                   default: false
                   description: Premium only; ignored for free accounts.
+                signing_deadline:
+                  type: string
+                  description: >-
+                    Signing deadline as a date (YYYY-MM-DD, the end of
+                    that day, UTC) or an ISO datetime. Must be in the
+                    future and within 30 days. Without one the deadline
+                    defaults at send to the 30-day signing-link expiry,
+                    and the links expire at the deadline.
+                reminders_enabled:
+                  type: boolean
+                  default: true
+                  description: >-
+                    Automatic deadline reminders for this document
+                    (7, 3, and 1 days before the deadline). Turn off to
+                    send none.
       responses:
         "201":
           description: Draft created.
@@ -713,7 +728,7 @@ components:
           description: True when an earlier signer in the sequence has not signed yet.
     Document:
       type: object
-      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signer_list, signers, sealed_available, created_at, updated_at]
+      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signing_deadline, reminders_enabled, signer_list, signers, sealed_available, created_at, updated_at]
       properties:
         id:
           type: string
@@ -736,6 +751,17 @@ components:
           enum: [sequential, parallel]
         photo_required:
           type: boolean
+        signing_deadline:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            The signing deadline. Null until the document is sent,
+            when it defaults to the signing links' expiry (30 days
+            from sending). The links expire at this deadline.
+        reminders_enabled:
+          type: boolean
+          description: Whether automatic deadline reminders are on for this document.
         signer_list:
           type: array
           description: The signer list, in signing order.

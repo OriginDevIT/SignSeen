@@ -17,6 +17,11 @@ urlpatterns = [
         name="document-send",
     ),
     path(
+        "documents/<uuid:doc_id>/reminders/",
+        views.document_reminders,
+        name="document-reminders",
+    ),
+    path(
         "documents/<uuid:doc_id>/sessions/",
         views.create_session,
         name="session-create",

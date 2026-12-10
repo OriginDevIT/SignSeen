@@ -39,9 +39,11 @@ from apps.signing.views import (
     MAX_DOCUMENT_BYTES,
     UPLOAD_EXTENSIONS,
     _force_mode_for_tier,
+    _parse_reminders_enabled,
     _parse_signer_list,
     _photo_required,
     _signing_mode,
+    parse_signing_deadline,
     send_draft,
 )
 
@@ -198,6 +200,10 @@ def _create_document(request):
     if err is not None:
         return err
     signing_mode = _force_mode_for_tier(signing_mode, account)
+    deadline, err = parse_signing_deadline(request.data)
+    if err is not None:
+        return err
+    reminders_enabled = _parse_reminders_enabled(request.data)
     try:
         check_can_create_document(account, sender_email, len(pdf_bytes))
     except LimitExceeded as exc:
@@ -211,6 +217,10 @@ def _create_document(request):
         source=Document.Source.UPLOAD,
         signing_mode=signing_mode,
         photo_required=_photo_required(request.data, account),
+        signing_deadline=deadline,
+        reminders_enabled=(
+            True if reminders_enabled is None else reminders_enabled
+        ),
         status=Document.Status.DRAFT,
         signer_list=signers,
     )
