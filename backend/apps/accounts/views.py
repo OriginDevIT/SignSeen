@@ -15,6 +15,7 @@ from django.core.cache import cache
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import status
@@ -25,7 +26,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .google_auth import verify_google_id_token
-from .models import Account
+from .models import Account, ApiKey
 
 log = logging.getLogger(__name__)
 stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -326,6 +327,108 @@ def me(request):
         if update_fields:
             request.user.save(update_fields=update_fields)
     return Response(_account_payload(request.user))
+
+
+# ---------------------------------------------------------------------------
+# Public API keys (#260): the credentials for the versioned public API
+# (/api/v1/). Managed here, under the account's session/token auth -
+# never under the API key itself, so a leaked key cannot mint more
+# keys. The raw key is returned only at creation (and rotation); list
+# payloads carry the prefix only, and the hash is never exposed.
+# ---------------------------------------------------------------------------
+
+
+def _api_key_payload(key: ApiKey, raw_key: str | None = None) -> dict:
+    payload = {
+        "id": str(key.id),
+        "name": key.name,
+        "key_prefix": key.key_prefix,
+        "last_used_at": key.last_used_at,
+        "revoked_at": key.revoked_at,
+        "created_at": key.created_at,
+    }
+    if raw_key is not None:
+        payload["key"] = raw_key
+    return payload
+
+
+def _clean_key_name(value) -> str | None:
+    """A key name, stripped, or None when it is not usable. Rejects
+    control characters (they break logs and list displays) and
+    overlong values rather than truncating."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or len(name) > 120 or _has_control_chars(name):
+        return None
+    return name
+
+
+def _owned_api_key(request, key_id):
+    """This account's key, or None. A key belonging to another
+    account answers the same 404 as a missing one, so key ids never
+    leak across accounts."""
+    try:
+        return ApiKey.objects.get(pk=key_id, account=request.user)
+    except (ApiKey.DoesNotExist, ValueError, TypeError):
+        return None
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def api_keys(request):
+    if request.method == "GET":
+        keys = ApiKey.objects.filter(account=request.user)
+        return Response([_api_key_payload(k) for k in keys])
+
+    name = _clean_key_name(request.data.get("name"))
+    if name is None:
+        return _error("name is required (at most 120 characters)")
+    active = ApiKey.objects.filter(
+        account=request.user, revoked_at__isnull=True
+    ).count()
+    if active >= ApiKey.MAX_ACTIVE_PER_ACCOUNT:
+        return _error(
+            f"at most {ApiKey.MAX_ACTIVE_PER_ACCOUNT} active API keys - "
+            "revoke one to create another",
+            409,
+        )
+    key, raw_key = ApiKey.generate(request.user, name)
+    return Response(
+        _api_key_payload(key, raw_key), status=status.HTTP_201_CREATED
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def api_key_revoke(request, key_id):
+    key = _owned_api_key(request, key_id)
+    if key is None:
+        return _error("API key not found", 404)
+    if key.revoked_at is not None:
+        return _error("API key is already revoked", 409)
+    key.revoked_at = timezone.now()
+    key.save(update_fields=["revoked_at"])
+    return Response(_api_key_payload(key))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def api_key_rotate(request, key_id):
+    """Rotation (#260): revoke the old key and mint a replacement
+    with the same name, in one call. The new raw key is returned
+    once, like at creation; the old key stops working immediately.
+    A revoked key cannot be rotated - create a fresh one instead."""
+    key = _owned_api_key(request, key_id)
+    if key is None:
+        return _error("API key not found", 404)
+    if key.revoked_at is not None:
+        return _error("a revoked API key cannot be rotated", 409)
+    with transaction.atomic():
+        key.revoked_at = timezone.now()
+        key.save(update_fields=["revoked_at"])
+        new_key, raw_key = ApiKey.generate(request.user, key.name)
+    return Response(_api_key_payload(new_key, raw_key), status=201)
 
 
 @api_view(["POST"])

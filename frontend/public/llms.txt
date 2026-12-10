@@ -58,6 +58,9 @@
 - Brand the signing experience (premium).
 - Verify any sealed document afterwards on the public verify page
   (verification uploads capped at 15 MB).
+- Use the versioned public API (`/api/v1/`, documented in
+  `docs/openapi.yaml`) with an API key: create and send documents,
+  check status, download the sealed PDF, and cancel documents.
 - Senders can sign in with email or Google; signers never need an
   account.
 

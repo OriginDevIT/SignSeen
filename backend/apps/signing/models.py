@@ -27,6 +27,12 @@ class Document(models.Model):
         PENDING = "pending", "Pending"
         SIGNED = "signed", "Signed"
         EXPIRED = "expired", "Expired"
+        # Voided by the sender through the public API (#260): a draft
+        # or a pending document only. Its sessions are expired with
+        # it, so no signing link survives; signed sessions stay signed
+        # as history. Cancelled documents never count toward the
+        # pending or draft limits (those filter on their own status).
+        CANCELLED = "cancelled", "Cancelled"
 
     class Source(models.TextChoices):
         UPLOAD = "upload", "Upload"

@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createApiKey,
   createDocumentFromUrl,
   createSession,
+  listApiKeys,
   mediaUrl,
+  revokeApiKey,
+  rotateApiKey,
   sessionDocumentUrl,
   submitSignature,
   uploadDocument,
@@ -993,5 +997,92 @@ describe("send flow drafts (#89)", () => {
     await getDocumentFields("doc-1", "tok-1");
     const [, init] = vi.mocked(fetch).mock.calls[0];
     expect((init?.headers as Headers).get("X-Draft-Token")).toBe("tok-1");
+  });
+});
+
+describe("API keys", () => {
+  it("listApiKeys GETs /api/auth/api-keys/", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse([
+        {
+          id: "key-1",
+          name: "CI runner",
+          key_prefix: "ss_AbCdEfGhIj",
+          last_used_at: null,
+          revoked_at: null,
+          created_at: "2026-12-10T00:00:00Z",
+        },
+      ])
+    );
+    const keys = await listApiKeys();
+    expect(keys).toHaveLength(1);
+    expect(keys[0].key_prefix).toBe("ss_AbCdEfGhIj");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/api-keys/");
+    expect(init?.method).toBeUndefined();
+  });
+
+  it("createApiKey POSTs the name as JSON", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse(
+        {
+          id: "key-1",
+          name: "CI runner",
+          key_prefix: "ss_AbCdEfGhIj",
+          key: "ss_AbCdEfGhIjKlMnOpQrStUvWxYz",
+          last_used_at: null,
+          revoked_at: null,
+          created_at: "2026-12-10T00:00:00Z",
+        },
+        201
+      )
+    );
+    const created = await createApiKey("CI runner");
+    expect(created.key).toBe("ss_AbCdEfGhIjKlMnOpQrStUvWxYz");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/api-keys/");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ name: "CI runner" });
+  });
+
+  it("revokeApiKey POSTs to the revoke endpoint", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        id: "key-1",
+        name: "CI runner",
+        key_prefix: "ss_AbCdEfGhIj",
+        last_used_at: null,
+        revoked_at: "2026-12-10T01:00:00Z",
+        created_at: "2026-12-10T00:00:00Z",
+      })
+    );
+    const revoked = await revokeApiKey("key-1");
+    expect(revoked.revoked_at).toBe("2026-12-10T01:00:00Z");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/api-keys/key-1/revoke/");
+    expect(init?.method).toBe("POST");
+  });
+
+  it("rotateApiKey POSTs to the rotate endpoint and returns the new key once", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse(
+        {
+          id: "key-2",
+          name: "CI runner",
+          key_prefix: "ss_ZyXwVuTsRq",
+          key: "ss_ZyXwVuTsRqPoNmLkJiHgFeDcBa",
+          last_used_at: null,
+          revoked_at: null,
+          created_at: "2026-12-10T02:00:00Z",
+        },
+        201
+      )
+    );
+    const rotated = await rotateApiKey("key-1");
+    expect(rotated.key).toBe("ss_ZyXwVuTsRqPoNmLkJiHgFeDcBa");
+    expect(rotated.id).toBe("key-2");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/auth/api-keys/key-1/rotate/");
+    expect(init?.method).toBe("POST");
   });
 });
