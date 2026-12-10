@@ -126,6 +126,25 @@ is the floor for the full stack. A fresh-account end-to-end deploy
 test has not been run yet, and the Deploy button link is added once
 the owner publishes the Railway template from the working project.
 
+## Deploy the full stack to Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/OriginDevIT/SignSeen)
+
+Render hosts the whole stack in one Blueprint - the Django API,
+the Next.js web app, Postgres, Render Key Value, a media disk, and
+the daily lifecycle jobs as cron jobs - defined in `render.yaml`
+(see **[docs/render.md](docs/render.md)**). SMTP for real mail,
+Stripe for premium, and Google sign-in are external services to
+provision first; without SMTP, signers receive no copies. About
+$13.25 a month at the Blueprint's plans (API on the smallest paid
+size plus the disk and the cron-job minimums, with the web app,
+database, and cache free), rising to about $29.25 a month once
+the free database (30-day expiry) and cache move to paid plans.
+The button needs no code or published template - it is just the
+repository URL - and starts working once `render.yaml` is on the
+`main` branch. A fresh-account end-to-end deploy test has not been
+run yet.
+
 ## Deploy the full stack to Fly.io
 
 Fly.io hosts the whole stack as two apps - the Django API and the

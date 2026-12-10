@@ -1,0 +1,491 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+# Render Blueprint for SignSeen (#280).
+#
+# One Blueprint provisions the whole stack: the Django API, the
+# Next.js web app, Postgres, Render Key Value (Redis-compatible),
+# a media disk on the API, and the five daily lifecycle jobs as
+# cron jobs. See docs/render.md for the full guide, including the
+# one-click Deploy button path, the first-deploy order, and the
+# cost implications.
+#
+# Deploy with the button in the README, or in the Render dashboard
+# (New -> Blueprint) pointed at this repository. Render prompts for
+# every `sync: false` value on first creation; leave a prompt blank
+# to accept the stated fallback. No account changes are made by
+# this file alone.
+#
+# Values the deployer must set (see docs/render.md section 4):
+#   EMAIL_HOST / EMAIL_HOST_USER / EMAIL_HOST_PASSWORD - SMTP account,
+#     or leave blank and mail is only logged to the API console.
+#   STRIPE_* - leave blank to run free-tier only.
+#   GOOGLE_OAUTH_CLIENT_ID / NEXT_PUBLIC_GOOGLE_CLIENT_ID - same
+#     Google OAuth client ID on both services, or leave blank for
+#     password-only sign-in.
+#   NEXT_PUBLIC_GHL_CHAT_WIDGET_ID - leave blank for no chat widget.
+#
+# Deliberately NOT set here:
+#   EMAIL_BACKEND - a literal console backend, not sync: false.
+#     The app default is the console backend, but a sync: false
+#     variable left blank would set EMAIL_BACKEND to an empty
+#     string, and settings reads it with os.environ.get (no
+#     fallback on empty) - mail sending would break outright.
+#     To send real mail, set this to
+#     django.core.mail.backends.smtp.EmailBackend in BOTH the
+#     dashboard and this file (a later Blueprint sync re-applies
+#     the literal), then set the EMAIL_HOST values in the
+#     dashboard. The mail cron jobs copy this value from the API
+#     service, so one change covers them too.
+#   EMAIL_PORT - the app default (587) applies; set it in the
+#     dashboard only if your SMTP server uses another port.
+#   DEFAULT_FROM_EMAIL - the app default names the hosted service;
+#     set your own in the dashboard if you want a different sender.
+#   TWO_STEP_ENCRYPTION_KEY / WEBHOOK_ENCRYPTION_KEY - when unset,
+#     both are derived from DJANGO_SECRET_KEY, so the API and the
+#     cron jobs decrypt identically. The jobs copy DJANGO_SECRET_KEY
+#     from the API service (below), so derivation matches.
+#   DJANGO_ALLOWED_HOSTS is `.onrender.com`: it covers the API's
+#     assigned hostname and the health checker. Add a custom domain
+#     here when you add one to the API service.
+#   `previews` is unset: PR previews are off, so a pull request
+#     does not spin up a copy of the stack (with fresh, empty
+#     databases) and its own bill.
+#
+# The five cron jobs carry the API's environment by reference
+# (fromService envVarKey), so a value set once on the API service
+# reaches the jobs too. References resolve on each Blueprint sync,
+# not immediately when the API value changes - re-sync the
+# Blueprint after editing a shared value in the dashboard.
+
+services:
+  - type: web
+    name: signseen-api
+    runtime: docker
+    # Smallest paid size ($7/month): a persistent disk needs a paid
+    # instance - free web services cannot attach disks - and an
+    # always-on API avoids the free tier's 15-minute spin-down,
+    # which would stall signing links and webhook deliveries.
+    plan: 0.5c-512mb
+    region: ohio
+    numInstances: 1
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # A deploy button points at this repo, so every push would
+    # otherwise redeploy every copy of the stack. Deploys are
+    # manual (dashboard: Manual Deploy) or a Blueprint re-sync.
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/health/
+    # Migrations run before the new version receives traffic; a
+    # failed migration stops the deploy. Only available on paid
+    # web services. The release runs without the disk attached,
+    # which is fine: migrations only touch the database.
+    preDeployCommand: python manage.py migrate
+    # Render sets PORT (default 10000); the container must listen
+    # on it. The Dockerfile's own command is the dev server, so
+    # the start command overrides it with gunicorn (2 workers,
+    # matching the production compose overlay).
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 180
+    # Uploaded documents, evidence photos, and sealed PDFs live
+    # here (MEDIA_ROOT is /app/media). 5 GB matches the premium
+    # storage cap the API enforces; free accounts are capped at
+    # 100 MB, premium at 5 GB. A disk can only grow, never shrink,
+    # and attaching one turns off zero-downtime deploys.
+    disk:
+      name: signseen-media
+      mountPath: /app/media
+      sizeGB: 5
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: .onrender.com
+      # TLS terminates at the Render edge; trust its forwarded proto.
+      - key: DJANGO_BEHIND_TLS_PROXY
+        value: "1"
+      - key: DJANGO_HSTS_SECONDS
+        value: "31536000"
+      # Links in emails point at the web app, not the API. The
+      # reference resolves to the web service's public URL once
+      # Render assigns it; left at its http://localhost:3000
+      # default, every emailed link points at localhost.
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: CORS_ALLOWED_ORIGINS
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.console.EmailBackend
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: EMAIL_USE_TLS
+        value: "1"
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_PRICE_ID_MONTHLY
+        sync: false
+      - key: STRIPE_PRICE_ID_ANNUAL
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+
+  - type: web
+    name: signseen-web
+    runtime: docker
+    # Free ($0): the web app holds no state, so the free tier's
+    # spin-down after 15 minutes idle only costs a ~1-minute cold
+    # start on the next visit. Move to 0.5c-512mb ($7/month) for
+    # an always-on site.
+    plan: free
+    region: ohio
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    autoDeployTrigger: "off"
+    healthCheckPath: /
+    # Next.js reads PORT from the environment, so `npm run start`
+    # binds the port Render assigns. The Dockerfile already builds
+    # the production bundle at image build time.
+    startCommand: npm run start
+    envVars:
+      # Build-time value: Render injects the service's environment
+      # variables as Docker build arguments, and the Dockerfile
+      # declares ARG NEXT_PUBLIC_API_URL, so the built site calls
+      # the real API. On the very first Blueprint apply the API's
+      # public URL may not exist yet when the web image builds -
+      # if the first build bakes in the localhost fallback, redeploy
+      # the web service (Manual Deploy -> Clear build cache &
+      # deploy) after the API exists; see docs/render.md section 5.
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_GOOGLE_CLIENT_ID
+        sync: false
+      - key: NEXT_PUBLIC_GHL_CHAT_WIDGET_ID
+        sync: false
+
+  - type: keyvalue
+    name: signseen-cache
+    # Free (25 MB, no persistence): shared cache for the verify
+    # rate limiter and the login-failure counter; without it the
+    # API falls back to a per-process cache. Cache data is safe to
+    # lose - it is rebuilt on demand - so the free tier's lack of
+    # persistence is acceptable. Move to 256mb ($10/month) for a
+    # persisted cache.
+    plan: free
+    region: ohio
+    # Required. An empty list blocks all public connections; the
+    # API reaches the cache over Render's private network via the
+    # connection string, which only ever holds rate-limiter state.
+    ipAllowList: []
+
+  # Daily lifecycle jobs (docs/self-hosting.md section 4). Each job
+  # runs the backend image on the self-hosting schedule - Render
+  # cron jobs take exact five-field cron expressions in UTC, so
+  # unlike Fly.io and DigitalOcean no schedule has to change. Jobs
+  # are billed per minute of runtime with a $1/month minimum each.
+  # They share the database and cache, but NOT the API container's
+  # disk: a disk attaches to one service only, so the cron
+  # containers cannot mount the media volume. The database half of
+  # every job runs correctly from a cron container. The two jobs
+  # that also delete files - cleanup-expired (stale drafts) and
+  # enforce-billing-lifecycle (purged accounts) - have their file
+  # deletes silently no-op there: Django's file storage ignores a
+  # missing file on delete, the database row is gone, and the file
+  # stays orphaned on the API disk. The account's quota is freed
+  # (it is computed from database rows), but the bytes stay on disk
+  # until removed by hand, so watch disk usage. To run either
+  # command where the files are, open a shell in the API service
+  # (dashboard: Shell) and run the command there.
+  - type: cron
+    name: cleanup-expired
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeployTrigger: "off"
+    schedule: "15 3 * * *"
+    startCommand: python manage.py cleanup_expired
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: DJANGO_SECRET_KEY
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+
+  - type: cron
+    name: send-expiry-alerts
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeployTrigger: "off"
+    schedule: "30 3 * * *"
+    startCommand: python manage.py send_expiry_alerts
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: DJANGO_SECRET_KEY
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      # Mail settings are copied from the API service so they are
+      # set once, in one place. To send real mail, set
+      # EMAIL_BACKEND to the SMTP backend in the dashboard and in
+      # this file (a later Blueprint sync re-applies the literal),
+      # and set the EMAIL_HOST values in the dashboard; until then
+      # the console backend logs mail instead of sending it.
+      - key: EMAIL_BACKEND
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_BACKEND
+      - key: EMAIL_HOST
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST
+      - key: EMAIL_HOST_USER
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_USER
+      - key: EMAIL_HOST_PASSWORD
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_PASSWORD
+      - key: EMAIL_USE_TLS
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_USE_TLS
+
+  - type: cron
+    name: send-signing-reminders
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeployTrigger: "off"
+    schedule: "0 * * * *"
+    startCommand: python manage.py send_signing_reminders
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: DJANGO_SECRET_KEY
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      # Mail settings are copied from the API service; see the
+      # note on send-expiry-alerts above.
+      - key: EMAIL_BACKEND
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_BACKEND
+      - key: EMAIL_HOST
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST
+      - key: EMAIL_HOST_USER
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_USER
+      - key: EMAIL_HOST_PASSWORD
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_PASSWORD
+      - key: EMAIL_USE_TLS
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_USE_TLS
+
+  - type: cron
+    name: enforce-billing-lifecycle
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeployTrigger: "off"
+    schedule: "45 3 * * *"
+    startCommand: python manage.py enforce_billing_lifecycle
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: DJANGO_SECRET_KEY
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: EMAIL_BACKEND
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_BACKEND
+      - key: EMAIL_HOST
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST
+      - key: EMAIL_HOST_USER
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_USER
+      - key: EMAIL_HOST_PASSWORD
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_HOST_PASSWORD
+      - key: EMAIL_USE_TLS
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: EMAIL_USE_TLS
+      - key: STRIPE_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: STRIPE_SECRET_KEY
+      - key: STRIPE_PUBLISHABLE_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: STRIPE_PUBLISHABLE_KEY
+      - key: STRIPE_PRICE_ID_MONTHLY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: STRIPE_PRICE_ID_MONTHLY
+      - key: STRIPE_PRICE_ID_ANNUAL
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: STRIPE_PRICE_ID_ANNUAL
+      - key: STRIPE_WEBHOOK_SECRET
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: STRIPE_WEBHOOK_SECRET
+
+  - type: cron
+    name: process-webhook-retries
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeployTrigger: "off"
+    schedule: "* * * * *"
+    startCommand: python manage.py process_webhook_retries
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: signseen-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: signseen-cache
+          type: keyvalue
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        fromService:
+          name: signseen-api
+          type: web
+          envVarKey: DJANGO_SECRET_KEY
+      - key: FRONTEND_URL
+        fromService:
+          name: signseen-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+
+databases:
+  - name: signseen-db
+    # Free (1 GB storage, 256 MB RAM): the database expires 30
+    # days after creation, with a 14-day grace period to upgrade
+    # before Render deletes it - it is a trial clock, not a home.
+    # Upgrade to 0.1c-256mb ($6/month) for a database that does
+    # not expire. One free database per workspace.
+    plan: free
+    region: ohio
+    databaseName: signseen
+    user: signseen
