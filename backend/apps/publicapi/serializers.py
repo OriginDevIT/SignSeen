@@ -52,6 +52,8 @@ class ApiDocumentSerializer(serializers.ModelSerializer):
             "sender_email",
             "signing_mode",
             "photo_required",
+            "signing_deadline",
+            "reminders_enabled",
             "signer_list",
             "signers",
             "sealed_available",

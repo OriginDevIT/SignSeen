@@ -246,6 +246,8 @@ describe("SendPage wizard (#89)", () => {
       "parallel",
       false,
       [{ name: "", email: "jane@example.com" }],
+      null,
+      true,
     );
     expect(
       window.sessionStorage.getItem("signseen_draft_token:draft-1"),
@@ -253,6 +255,42 @@ describe("SendPage wizard (#89)", () => {
     // No session was created and no email sent at step 1: the page
     // holds no signing link yet.
     expect(screen.queryByText("Ready to sign")).toBeNull();
+  });
+
+  it("step 1 sends the deadline and reminder switch (#266)", async () => {
+    vi.mocked(uploadDocument).mockResolvedValue(DRAFT_DOC as never);
+    vi.mocked(getDocumentFields).mockResolvedValue({
+      page_count: 1,
+      fields: [],
+    });
+    await renderAnonymous();
+    fillStep1();
+    const deadline = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    fireEvent.change(screen.getByLabelText(/Signing deadline/), {
+      target: { value: deadline },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Send automatic reminders/ }),
+    );
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Step 2 of 3 - Place fields (optional)"),
+      ).toBeTruthy(),
+    );
+    expect(vi.mocked(uploadDocument)).toHaveBeenCalledWith(
+      expect.any(File),
+      "Contract",
+      "sender@example.com",
+      "parallel",
+      false,
+      [{ name: "", email: "jane@example.com" }],
+      deadline,
+      false,
+    );
   });
 
   it("step 2 says signers sign below the document, not on a blank page (#192)", async () => {
@@ -312,6 +350,8 @@ describe("SendPage wizard (#89)", () => {
         { name: "", email: "jane@example.com" },
         { name: "Owner Person", email: "sender@example.com" },
       ],
+      null,
+      true,
     );
   });
 
@@ -794,6 +834,8 @@ describe("SendPage signer reorder (#111)", () => {
         { name: "", email: "b@example.com" },
         { name: "", email: "a@example.com" },
       ],
+      null,
+      true,
     );
 
     // The review step shows the reordered list, which is what send

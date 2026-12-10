@@ -16,7 +16,8 @@ Signer flow (token-addressed, no account):
 """
 
 import base64
-from datetime import datetime, timezone as dt_timezone
+from datetime import date as date_cls
+from datetime import datetime, timedelta, timezone as dt_timezone
 import binascii
 import hashlib
 import json
@@ -69,12 +70,20 @@ from .notifications import (
     send_viewed_alert,
 )
 from .trust import assess_photo, normalize_photo
-from .models import AuditEvent, Document, DocumentField, SigningSession
+from .models import (
+    AuditEvent,
+    Document,
+    DocumentField,
+    SigningReminder,
+    SigningSession,
+    default_session_expiry,
+)
 from .pdf import build_preview_pdf, build_signed_pdf_multi
 from .serializers import (
     AuditEventSerializer,
     DocumentFieldSerializer,
     DocumentSerializer,
+    SigningReminderSerializer,
     SigningSessionSerializer,
 )
 
@@ -82,6 +91,11 @@ log = logging.getLogger(__name__)
 
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024  # 25 MB free-tier cap (scope §3.6)
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+# Signing deadline (#266): the window a sender-set deadline must sit
+# in - the same 30 days the signing links live for (scope §3.6).
+# A deadline is a date; it is stored as the end of that day, UTC.
+MAX_DEADLINE_DAYS = 30
 
 UPLOAD_EXTENSIONS = {".pdf", ".doc", ".docx"}
 
@@ -180,6 +194,80 @@ def _photo_required(data, account) -> bool:
         and getattr(account, "is_authenticated", False)
         and account.is_premium
     )
+
+
+def parse_signing_deadline(data):
+    """The sender-set signing deadline (#266), from a create / PATCH /
+    send payload. Accepts a date ("YYYY-MM-DD", stored as the end of
+    that day, UTC) or a full ISO datetime (naive = UTC).
+
+    Returns (deadline, None) - deadline None when the key is absent
+    or empty, meaning "use the default at send" - or (None,
+    error_response) when the value is malformed, in the past, or
+    past the 30-day signing-link window.
+    """
+    raw = data.get("signing_deadline")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None, None
+    deadline = None
+    if isinstance(raw, datetime):
+        deadline = raw
+    elif isinstance(raw, date_cls):
+        deadline = datetime(
+            raw.year, raw.month, raw.day, 23, 59, 59, tzinfo=dt_timezone.utc
+        )
+    elif isinstance(raw, str):
+        raw = raw.strip()
+        try:
+            parsed_date = date_cls.fromisoformat(raw)
+        except ValueError:
+            parsed_date = None
+        if parsed_date is not None:
+            deadline = datetime(
+                parsed_date.year,
+                parsed_date.month,
+                parsed_date.day,
+                23,
+                59,
+                59,
+                tzinfo=dt_timezone.utc,
+            )
+        else:
+            try:
+                deadline = datetime.fromisoformat(raw)
+            except ValueError:
+                return None, _error(
+                    "signing_deadline must be a date (YYYY-MM-DD) "
+                    "or an ISO datetime"
+                )
+    else:
+        return None, _error(
+            "signing_deadline must be a date (YYYY-MM-DD) "
+            "or an ISO datetime"
+        )
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=dt_timezone.utc)
+    now = timezone.now()
+    if deadline <= now:
+        return None, _error("signing deadline must be in the future")
+    if deadline > now + timedelta(days=MAX_DEADLINE_DAYS):
+        return None, _error(
+            "signing deadline must be within 30 days - "
+            "the signing links expire after 30 days"
+        )
+    return deadline, None
+
+
+def _parse_reminders_enabled(data):
+    """The sender's per-document reminder switch (#266). Accepts JSON
+    booleans and form strings alike (the upload intake is multipart).
+    Absent = no change (the caller decides the default)."""
+    raw = data.get("reminders_enabled")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _error(message: str, code=status.HTTP_400_BAD_REQUEST) -> Response:
@@ -334,6 +422,10 @@ def create_document(request):
     if err is not None:
         return err
     signing_mode = _force_mode_for_tier(signing_mode, account)
+    deadline, err = parse_signing_deadline(request.data)
+    if err is not None:
+        return err
+    reminders_enabled = _parse_reminders_enabled(request.data)
     try:
         check_can_create_document(account, sender_email, len(pdf_bytes))
     except LimitExceeded as exc:
@@ -347,6 +439,10 @@ def create_document(request):
         source=Document.Source.UPLOAD,
         signing_mode=signing_mode,
         photo_required=_photo_required(request.data, account),
+        signing_deadline=deadline,
+        reminders_enabled=(
+            True if reminders_enabled is None else reminders_enabled
+        ),
         # Step 1 creates a draft (#89): no sessions, no emails until
         # the sender reviews and presses Send.
         status=Document.Status.DRAFT,
@@ -380,6 +476,10 @@ def create_document_from_url(request):
     if err is not None:
         return err
     signing_mode = _force_mode_for_tier(signing_mode, account)
+    deadline, err = parse_signing_deadline(request.data)
+    if err is not None:
+        return err
+    reminders_enabled = _parse_reminders_enabled(request.data)
     try:
         check_draft_limit(account, sender_email)
     except LimitExceeded as exc:
@@ -404,6 +504,10 @@ def create_document_from_url(request):
         source_url=url,
         signing_mode=signing_mode,
         photo_required=_photo_required(request.data, account),
+        signing_deadline=deadline,
+        reminders_enabled=(
+            True if reminders_enabled is None else reminders_enabled
+        ),
         status=Document.Status.DRAFT,
         signer_list=signers,
     )
@@ -532,6 +636,17 @@ def document_detail(request, doc_id):
         doc.signing_mode = _force_mode_for_tier(mode, account)
     if "photo_required" in request.data:
         doc.photo_required = _photo_required(request.data, account)
+    if "signing_deadline" in request.data:
+        # Empty clears it back to the default (the 30-day expiry,
+        # applied at send); a date must be future and in-window.
+        deadline, err = parse_signing_deadline(request.data)
+        if err is not None:
+            return err
+        doc.signing_deadline = deadline
+    if "reminders_enabled" in request.data:
+        enabled = _parse_reminders_enabled(request.data)
+        if enabled is not None:
+            doc.reminders_enabled = enabled
     if "signers" in request.data:
         signers, err = _parse_signer_list(
             request.data, doc.sender_email, account
@@ -600,6 +715,22 @@ def send_draft(doc, account):
     except LimitExceeded as exc:
         return None, _error(str(exc), 409)
 
+    # Signing deadline (#266): a sender-set deadline is the hard
+    # cutoff - the sessions expire at it, so signing past it is
+    # refused the same way as any expired link. Without one the
+    # deadline is the sessions' own 30-day expiry. A deadline that
+    # has passed since the draft was made blocks the send: the sender
+    # picks a later date instead of sending a document that is
+    # already late.
+    now = timezone.now()
+    deadline = doc.signing_deadline
+    if deadline is not None and deadline <= now:
+        return None, _error(
+            "signing deadline has passed - choose a later date", 409
+        )
+    if deadline is None:
+        deadline = now + timedelta(days=MAX_DEADLINE_DAYS)
+
     with transaction.atomic():
         sessions = []
         for order, signer in enumerate(signers):
@@ -608,6 +739,7 @@ def send_draft(doc, account):
                 signer_name=signer["name"],
                 signer_email=signer["email"],
                 order=order,
+                expires_at=deadline,
             )
             record_event(
                 session,
@@ -626,7 +758,10 @@ def send_draft(doc, account):
             field.save(update_fields=["session"])
         doc.signer_list = signers
         doc.status = Document.Status.PENDING
-        doc.save(update_fields=["signer_list", "status", "updated_at"])
+        doc.signing_deadline = deadline
+        doc.save(
+            update_fields=["signer_list", "status", "signing_deadline", "updated_at"]
+        )
 
     # Email delivery (#13): a pre-defined signer whose session is
     # already active (first in sequence, or any signer in parallel
@@ -673,6 +808,66 @@ def send_document(request, doc_id):
             "sessions": SigningSessionSerializer(sessions, many=True).data,
         },
         status=status.HTTP_201_CREATED,
+    )
+
+
+def _is_sender(request, doc) -> bool:
+    """True when the caller is the document's sender: the authenticated
+    owner, or anyone holding the draft token. Anonymous senders hold
+    the token from creation, and it stays the sender credential after
+    send - it authorizes the reminders endpoint (#266) the same way
+    it authorizes draft edits."""
+    if request.user.is_authenticated and doc.owner_id == request.user.pk:
+        return True
+    token = _draft_token(request)
+    return bool(token) and token == doc.draft_token
+
+
+@api_view(["GET", "POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def document_reminders(request, doc_id):
+    """Reminder history + per-document switch (#266).
+
+    GET: every reminder sent for this document, oldest first, with
+    the session, milestone, address, and time - the sender's view of
+    who was reminded and when. POST {"reminders_enabled": bool}
+    turns automatic reminders on or off for a draft or pending
+    document; a signed, expired, or cancelled document is already
+    decided, so the switch is rejected there. A reminder is not a
+    signature event: this endpoint never writes audit events or
+    webhook events.
+    """
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_sender(request, doc):
+        return _error("only the sender can see reminders", 403)
+    if request.method == "GET":
+        reminders = SigningReminder.objects.filter(
+            session__document=doc
+        ).select_related("session")
+        return Response(
+            {
+                "document_id": str(doc.id),
+                "reminders_enabled": doc.reminders_enabled,
+                "signing_deadline": doc.signing_deadline,
+                "reminders": SigningReminderSerializer(
+                    reminders, many=True
+                ).data,
+            }
+        )
+    enabled = _parse_reminders_enabled(request.data)
+    if enabled is None:
+        return _error("reminders_enabled is required")
+    if doc.status not in (Document.Status.DRAFT, Document.Status.PENDING):
+        return _error(
+            "reminders can only be changed while the document is "
+            "a draft or pending",
+            409,
+        )
+    doc.reminders_enabled = enabled
+    doc.save(update_fields=["reminders_enabled", "updated_at"])
+    return Response(
+        {"document_id": str(doc.id), "reminders_enabled": doc.reminders_enabled}
     )
 
 
@@ -942,6 +1137,10 @@ def create_session(request, doc_id):
         signer_name=signer_name,
         signer_email=signer_email,
         order=doc.sessions.count(),
+        # A session added after send never outlives the document's
+        # deadline (#266): it expires at the deadline, or the
+        # 30-day default when the document has none set.
+        expires_at=doc.signing_deadline or default_session_expiry(),
     )
     record_event(
         session,

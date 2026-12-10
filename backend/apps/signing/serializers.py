@@ -1,7 +1,13 @@
 from django.conf import settings
 from rest_framework import serializers
 
-from .models import AuditEvent, Document, DocumentField, SigningSession
+from .models import (
+    AuditEvent,
+    Document,
+    DocumentField,
+    SigningReminder,
+    SigningSession,
+)
 
 
 class SessionSummarySerializer(serializers.ModelSerializer):
@@ -62,6 +68,32 @@ def _is_sender_session(session) -> bool:
     return bool(sender) and signer == sender
 
 
+class SigningReminderSerializer(serializers.ModelSerializer):
+    """One sent reminder (#266): the sender's history of who was
+    reminded, for which milestone, and when."""
+
+    session_id = serializers.UUIDField(source="session.id", read_only=True)
+    signer_email = serializers.CharField(
+        source="session.signer_email", read_only=True
+    )
+    signer_name = serializers.CharField(
+        source="session.signer_name", read_only=True
+    )
+
+    class Meta:
+        model = SigningReminder
+        fields = [
+            "id",
+            "session_id",
+            "signer_name",
+            "signer_email",
+            "milestone",
+            "sent_to",
+            "sent_at",
+        ]
+        read_only_fields = fields
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     sessions = SessionSummarySerializer(many=True, read_only=True)
     signing_url = serializers.SerializerMethodField()
@@ -86,6 +118,8 @@ class DocumentSerializer(serializers.ModelSerializer):
             "signed_file",
             "signing_mode",
             "photo_required",
+            "signing_deadline",
+            "reminders_enabled",
             "signer_list",
             "draft_token",
             "sessions",

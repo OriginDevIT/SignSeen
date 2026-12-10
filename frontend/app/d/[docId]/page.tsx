@@ -5,10 +5,14 @@ import HomeHeader from "../../../components/HomeHeader";
 import SigningLinkPanel from "../../../components/SigningLinkPanel";
 import {
   getDocument,
+  getDocumentReminders,
+  getDraftToken,
   mediaUrl,
+  setRemindersEnabled,
   VERIFY_REASON_TEXT,
   verifyStoredDocument,
   type DocumentInfo,
+  type DocumentReminders,
   type VerifyVerdict,
 } from "../../../lib/api";
 
@@ -50,12 +54,38 @@ export default function TrackDocumentPage({
   const [verdict, setVerdict] = useState<VerifyVerdict | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState("");
+  // Reminder history (#266): sender-only - the endpoint 403s for
+  // everyone else, so the section renders only when the fetch
+  // succeeds, and the switch only while the document is pending.
+  const [reminders, setReminders] = useState<DocumentReminders | null>(null);
+  const [remindersError, setRemindersError] = useState("");
 
   useEffect(() => {
     getDocument(docId)
       .then(setDoc)
       .catch((err) => setError(err instanceof Error ? err.message : "Not found"));
+    getDocumentReminders(docId, getDraftToken(docId))
+      .then(setReminders)
+      .catch(() => {});
   }, [docId]);
+
+  async function handleRemindersToggle(enabled: boolean) {
+    setRemindersError("");
+    try {
+      const updated = await setRemindersEnabled(
+        docId,
+        enabled,
+        getDraftToken(docId)
+      );
+      setReminders((prev) =>
+        prev ? { ...prev, reminders_enabled: updated.reminders_enabled } : prev
+      );
+    } catch (err) {
+      setRemindersError(
+        err instanceof Error ? err.message : "Could not change reminders"
+      );
+    }
+  }
 
   async function handleVerify() {
     setVerifyError("");
@@ -110,6 +140,14 @@ export default function TrackDocumentPage({
             <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>Created</div>
             <div>{new Date(doc.created_at).toLocaleString()}</div>
           </div>
+          {doc.signing_deadline && (
+            <div>
+              <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>
+                Signing deadline
+              </div>
+              <div>{new Date(doc.signing_deadline).toLocaleDateString()}</div>
+            </div>
+          )}
         </div>
         {doc.status === "pending" && doc.signing_url && (
           <SigningLinkPanel signingUrl={doc.signing_url} />
@@ -196,6 +234,76 @@ export default function TrackDocumentPage({
           </>
         )}
       </div>
+      {reminders && (
+        <div style={card}>
+          <div style={{ fontWeight: 600, marginBottom: "0.75rem" }}>
+            Reminders
+          </div>
+          {doc.status === "pending" && (
+            <label
+              style={{
+                display: "flex",
+                gap: "0.5rem",
+                alignItems: "flex-start",
+                fontSize: "0.95rem",
+                cursor: "pointer",
+                marginBottom: "0.75rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={reminders.reminders_enabled}
+                onChange={(e) => handleRemindersToggle(e.target.checked)}
+                style={{ marginTop: "0.2rem" }}
+              />
+              <span>
+                Send automatic reminders{" "}
+                <span style={{ opacity: 0.6 }}>
+                  (pending signers are reminded 7, 3, and 1 days before
+                  the deadline)
+                </span>
+              </span>
+            </label>
+          )}
+          {remindersError && (
+            <p role="alert" style={{ margin: "0 0 0.75rem" }}>
+              {remindersError}
+            </p>
+          )}
+          {reminders.reminders.length === 0 ? (
+            <p style={{ margin: 0, opacity: 0.7 }}>
+              No reminders sent yet.
+            </p>
+          ) : (
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
+            >
+              {reminders.reminders.map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "1rem",
+                  }}
+                >
+                  <span>
+                    {r.milestone === "7d"
+                      ? "7 days before"
+                      : r.milestone === "3d"
+                        ? "3 days before"
+                        : "1 day before"}{" "}
+                    - {r.signer_name || r.sent_to}
+                  </span>
+                  <span style={{ opacity: 0.7 }}>
+                    {new Date(r.sent_at).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {doc.sessions && doc.sessions.length > 0 && (
         <div style={card}>
           <div style={{ fontWeight: 600, marginBottom: "0.75rem" }}>Signers</div>

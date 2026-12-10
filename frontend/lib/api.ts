@@ -23,6 +23,26 @@ export interface SessionSummary {
   signed_at: string | null;
 }
 
+/** One sent deadline reminder (#266): the sender's history of who
+ * was reminded, for which milestone, and when. */
+export interface ReminderInfo {
+  id: string;
+  session_id: string;
+  signer_name: string;
+  signer_email: string;
+  /** Days before the deadline: "7d", "3d", or "1d". */
+  milestone: string;
+  sent_to: string;
+  sent_at: string;
+}
+
+export interface DocumentReminders {
+  document_id: string;
+  reminders_enabled: boolean;
+  signing_deadline: string | null;
+  reminders: ReminderInfo[];
+}
+
 export interface DocumentInfo {
   id: string;
   title: string;
@@ -34,6 +54,13 @@ export interface DocumentInfo {
   signing_mode: "sequential" | "parallel";
   /** Sender option (#73): every signer must attach a witness photo. */
   photo_required: boolean;
+  /** Signing deadline (#266): an ISO datetime, or null until the
+   * document is sent - at send it defaults to the signing links'
+   * 30-day expiry, and the links expire at it. */
+  signing_deadline: string | null;
+  /** Automatic deadline reminders (#266): on by default, switchable
+   * per document before or after sending. */
+  reminders_enabled: boolean;
   /** Step-1 signer list (#89): name/email dicts in signing order.
    * Present on draft payloads (creation, detail, PATCH); the input
    * key for create/PATCH is "signers", the response field is
@@ -290,7 +317,9 @@ export function uploadDocument(
   senderEmail: string,
   signingMode: "sequential" | "parallel" = "sequential",
   photoRequired: boolean = false,
-  signers?: SignerInput[]
+  signers?: SignerInput[],
+  signingDeadline?: string | null,
+  remindersEnabled?: boolean
 ): Promise<DocumentInfo> {
   const form = new FormData();
   form.append("file", file);
@@ -300,6 +329,12 @@ export function uploadDocument(
   form.append("photo_required", String(photoRequired));
   if (signers !== undefined) {
     form.append("signers", JSON.stringify(signers));
+  }
+  if (signingDeadline) {
+    form.append("signing_deadline", signingDeadline);
+  }
+  if (remindersEnabled !== undefined) {
+    form.append("reminders_enabled", String(remindersEnabled));
   }
   return req<DocumentInfo>("/api/documents/", { method: "POST", body: form });
 }
@@ -325,7 +360,9 @@ export function createDocumentFromUrl(
   senderEmail: string,
   signingMode: "sequential" | "parallel" = "sequential",
   photoRequired: boolean = false,
-  signers?: SignerInput[]
+  signers?: SignerInput[],
+  signingDeadline?: string | null,
+  remindersEnabled?: boolean
 ): Promise<DocumentInfo> {
   return req<DocumentInfo>("/api/documents/from-url/", {
     method: "POST",
@@ -337,6 +374,10 @@ export function createDocumentFromUrl(
       signing_mode: signingMode,
       photo_required: photoRequired,
       ...(signers !== undefined ? { signers } : {}),
+      ...(signingDeadline ? { signing_deadline: signingDeadline } : {}),
+      ...(remindersEnabled !== undefined
+        ? { reminders_enabled: remindersEnabled }
+        : {}),
     }),
   });
 }
@@ -360,6 +401,10 @@ export interface DraftPatch {
   signing_mode?: "sequential" | "parallel";
   photo_required?: boolean;
   signers?: SignerInput[];
+  /** Signing deadline (#266): a date (YYYY-MM-DD) or ISO datetime;
+   * empty string clears it back to the default. */
+  signing_deadline?: string | null;
+  reminders_enabled?: boolean;
 }
 
 /** Draft-only (#89): edit a draft's title, signing mode, photo flag
@@ -821,6 +866,38 @@ export function getDocument(
   return req<DocumentInfo>(`/api/documents/${docId}/`, undefined, {
     draftToken: draftToken ?? undefined,
   });
+}
+
+/** Reminder history + switch (#266), sender-only: the account owner
+ * or the holder of the document's draft token. Everyone else gets a
+ * 403, so the tracking page shows this section only when the fetch
+ * succeeds. */
+export function getDocumentReminders(
+  docId: string,
+  draftToken?: string | null
+): Promise<DocumentReminders> {
+  return req<DocumentReminders>(`/api/documents/${docId}/reminders/`, undefined, {
+    draftToken: draftToken ?? undefined,
+  });
+}
+
+/** Turn automatic deadline reminders on or off for one document
+ * (#266). Works while the document is a draft or pending; the server
+ * rejects it once the document is signed, expired, or cancelled. */
+export function setRemindersEnabled(
+  docId: string,
+  enabled: boolean,
+  draftToken?: string | null
+): Promise<{ document_id: string; reminders_enabled: boolean }> {
+  return req<{ document_id: string; reminders_enabled: boolean }>(
+    `/api/documents/${docId}/reminders/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reminders_enabled: enabled }),
+    },
+    { draftToken: draftToken ?? undefined }
+  );
 }
 
 /* ------------------------------------------------------------------ */

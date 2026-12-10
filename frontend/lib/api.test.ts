@@ -5,6 +5,7 @@ import {
   createSession,
   createWebhook,
   deleteWebhook,
+  getDocumentReminders,
   listApiKeys,
   listWebhookDeliveries,
   listWebhooks,
@@ -13,6 +14,7 @@ import {
   rotateApiKey,
   rotateWebhookSecret,
   sessionDocumentUrl,
+  setRemindersEnabled,
   submitSignature,
   updateWebhook,
   uploadDocument,
@@ -56,6 +58,39 @@ describe("uploadDocument", () => {
     await expect(uploadDocument(file, "X", "s@example.com")).rejects.toMatchObject(
       { message: "file must be a PDF", status: 400 }
     );
+  });
+
+  it("sends the deadline and reminder switch in the form (#266)", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ id: "doc-1" }, 201));
+    const file = new File(["%PDF-"], "contract.pdf", {
+      type: "application/pdf",
+    });
+    await uploadDocument(
+      file,
+      "Contract",
+      "s@example.com",
+      "parallel",
+      false,
+      [{ name: "", email: "jane@example.com" }],
+      "2026-12-20",
+      false
+    );
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const form = init?.body as FormData;
+    expect(form.get("signing_deadline")).toBe("2026-12-20");
+    expect(form.get("reminders_enabled")).toBe("false");
+  });
+
+  it("omits the deadline and reminder switch when unset (#266)", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ id: "doc-1" }, 201));
+    const file = new File(["%PDF-"], "contract.pdf", {
+      type: "application/pdf",
+    });
+    await uploadDocument(file, "Contract", "s@example.com");
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const form = init?.body as FormData;
+    expect(form.get("signing_deadline")).toBeNull();
+    expect(form.get("reminders_enabled")).toBeNull();
   });
 });
 
@@ -153,6 +188,56 @@ describe("createDocumentFromUrl", () => {
     const [, init] = vi.mocked(fetch).mock.calls[0];
     expect(JSON.parse(init?.body as string)).toMatchObject({
       photo_required: true,
+    });
+  });
+
+  it("sends the deadline and reminder switch in the JSON body (#266)", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ id: "doc-9" }, 201));
+    await createDocumentFromUrl(
+      "https://example.com/terms",
+      "ToS",
+      "s@example.com",
+      "parallel",
+      false,
+      [{ name: "", email: "jane@example.com" }],
+      "2026-12-20",
+      false
+    );
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(JSON.parse(init?.body as string)).toMatchObject({
+      signing_deadline: "2026-12-20",
+      reminders_enabled: false,
+    });
+  });
+});
+
+describe("document reminders (#266)", () => {
+  it("getDocumentReminders fetches the history endpoint", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        document_id: "doc-1",
+        reminders_enabled: true,
+        signing_deadline: null,
+        reminders: [],
+      })
+    );
+    const result = await getDocumentReminders("doc-1");
+    expect(result.reminders).toEqual([]);
+    const [url] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/documents/doc-1/reminders/");
+  });
+
+  it("setRemindersEnabled posts the switch", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ document_id: "doc-1", reminders_enabled: false })
+    );
+    const result = await setRemindersEnabled("doc-1", false);
+    expect(result.reminders_enabled).toBe(false);
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/documents/doc-1/reminders/");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toMatchObject({
+      reminders_enabled: false,
     });
   });
 });
