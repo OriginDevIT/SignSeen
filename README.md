@@ -74,4 +74,6 @@ PR - please keep them green.
 
 ## License
 
-GNU Affero General Public License v3.0 - see [LICENSE](LICENSE).
+SignSeen is open source under the GNU Affero General Public License v3.0 - see [LICENSE](LICENSE).
+
+A commercial license is available for embedding SignSeen in proprietary products or for use that cannot comply with AGPL terms. Contact info@origindev.com.
