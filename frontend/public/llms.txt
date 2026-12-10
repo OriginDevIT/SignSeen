@@ -64,6 +64,11 @@
 - Register webhook endpoints (`docs/webhooks.md`) to receive signed
   JSON payloads for document events (sent, viewed, signed,
   completed, declined, expired) instead of polling for status.
+- Embed the signing ceremony in a host page (`docs/embedded-signing.md`):
+  an iframe at `/embed/s/<signer-token>` runs the same ceremony
+  chromeless and reports progress with `signseen:*` events; a host
+  loader is served at `/embed.js`. One embed URL per signer; the
+  session API never exposes another signer's token or link.
 - Senders can sign in with email or Google; signers never need an
   account.
 
