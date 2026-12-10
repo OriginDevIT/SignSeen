@@ -824,6 +824,52 @@ export function getDocument(
 }
 
 /* ------------------------------------------------------------------ */
+/* Public API keys (#260). Managed under the web login, never under   */
+/* an API key. The raw key is returned only at creation (and          */
+/* rotation); lists carry the prefix only.                             */
+/* ------------------------------------------------------------------ */
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  /** First 12 characters of the key, for identification. */
+  key_prefix: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+/** A newly created (or rotated) key: the only time the full key is
+ * ever returned. Copy it now - it cannot be recovered. */
+export interface ApiKeyCreated extends ApiKeyInfo {
+  key: string;
+}
+
+export function listApiKeys(): Promise<ApiKeyInfo[]> {
+  return req<ApiKeyInfo[]>("/api/auth/api-keys/");
+}
+
+export function createApiKey(name: string): Promise<ApiKeyCreated> {
+  return req<ApiKeyCreated>("/api/auth/api-keys/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function revokeApiKey(keyId: string): Promise<ApiKeyInfo> {
+  return req<ApiKeyInfo>(`/api/auth/api-keys/${keyId}/revoke/`, {
+    method: "POST",
+  });
+}
+
+export function rotateApiKey(keyId: string): Promise<ApiKeyCreated> {
+  return req<ApiKeyCreated>(`/api/auth/api-keys/${keyId}/rotate/`, {
+    method: "POST",
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* Billing (Stripe; disabled server-side when unconfigured).            */
 /* ------------------------------------------------------------------ */
 

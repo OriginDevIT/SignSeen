@@ -4,12 +4,17 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 import DashboardPage from "./page";
 import {
+  createApiKey,
   deleteDocument,
   getAuthToken,
   getBranding,
+  listApiKeys,
   myAccount,
   myDashboard,
+  revokeApiKey,
+  rotateApiKey,
   startCheckout,
+  type ApiKeyInfo,
 } from "../../lib/api";
 
 vi.mock("next/navigation", () => {
@@ -30,6 +35,10 @@ vi.mock("../../lib/api", async (importOriginal) => {
     getBranding: vi.fn(),
     deleteDocument: vi.fn(),
     startCheckout: vi.fn(),
+    listApiKeys: vi.fn(),
+    createApiKey: vi.fn(),
+    revokeApiKey: vi.fn(),
+    rotateApiKey: vi.fn(),
   };
 });
 
@@ -84,6 +93,7 @@ const EXPIRED = doc({
 function loadDashboard(
   documents: ReturnType<typeof doc>[],
   premium = false,
+  keys: ApiKeyInfo[] = [],
 ) {
   vi.mocked(getAuthToken).mockReturnValue("token-1");
   vi.mocked(myAccount).mockResolvedValue(
@@ -100,6 +110,7 @@ function loadDashboard(
     signed_documents: [],
   });
   vi.mocked(getBranding).mockRejectedValue(new Error("no branding"));
+  vi.mocked(listApiKeys).mockResolvedValue(keys);
   render(<DashboardPage />);
 }
 
@@ -367,5 +378,101 @@ describe("DashboardPage branding logo picker (#199)", () => {
       name: "Choose logo",
     });
     expect(chooseButton).toHaveProperty("disabled", true);
+  });
+});
+
+describe("DashboardPage API keys (#260)", () => {
+  const KEY = {
+    id: "key-1",
+    name: "CI runner",
+    key_prefix: "ss_AbCdEfGhIj",
+    last_used_at: null,
+    revoked_at: null,
+    created_at: "2026-12-10T00:00:00Z",
+  };
+
+  it("lists keys with prefix only, and shows the empty state otherwise", async () => {
+    loadDashboard([], false, [KEY]);
+
+    expect(await screen.findByText("CI runner")).toBeTruthy();
+    expect(screen.getByText(/ss_AbCdEfGhIj/)).toBeTruthy();
+    expect(screen.queryByText(/ss_AbCdEfGhIjKlMn/)).toBeNull();
+    expect(screen.getByText("active")).toBeTruthy();
+  });
+
+  it("shows the new key once after creation, then hides it on dismiss", async () => {
+    vi.mocked(createApiKey).mockResolvedValue({
+      ...KEY,
+      key: "ss_AbCdEfGhIjKlMnOpQrStUvWxYz",
+    });
+    loadDashboard([]);
+
+    await screen.findByText("No API keys yet.");
+    fireEvent.change(screen.getByLabelText("New API key name"), {
+      target: { value: "CI runner" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(createApiKey)).toHaveBeenCalledWith("CI runner")
+    );
+    expect(
+      screen.getByText("Copy this key now - it cannot be shown again.")
+    ).toBeTruthy();
+    expect(screen.getByText("ss_AbCdEfGhIjKlMnOpQrStUvWxYz")).toBeTruthy();
+    expect(screen.getByText("CI runner")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      screen.queryByText("ss_AbCdEfGhIjKlMnOpQrStUvWxYz")
+    ).toBeNull();
+  });
+
+  it("asks for confirmation before revoking, then marks the key revoked", async () => {
+    vi.mocked(revokeApiKey).mockResolvedValue({
+      ...KEY,
+      revoked_at: "2026-12-10T01:00:00Z",
+    });
+    loadDashboard([], false, [KEY]);
+
+    await screen.findByText("CI runner");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+
+    expect(vi.mocked(revokeApiKey)).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Revoke this key\? It stops working immediately/)
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await waitFor(() =>
+      expect(vi.mocked(revokeApiKey)).toHaveBeenCalledWith("key-1")
+    );
+    await waitFor(() => expect(screen.getByText("revoked")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  });
+
+  it("rotates a key and shows the replacement once", async () => {
+    const replacement = {
+      id: "key-2",
+      name: "CI runner",
+      key_prefix: "ss_ZyXwVuTsRq",
+      key: "ss_ZyXwVuTsRqPoNmLkJiHgFeDcBa",
+      last_used_at: null,
+      revoked_at: null,
+      created_at: "2026-12-10T02:00:00Z",
+    };
+    vi.mocked(rotateApiKey).mockResolvedValue(replacement);
+    loadDashboard([], false, [KEY]);
+
+    await screen.findByText("CI runner");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(rotateApiKey)).toHaveBeenCalledWith("key-1")
+    );
+    expect(
+      screen.getByText("Copy this key now - it cannot be shown again.")
+    ).toBeTruthy();
+    expect(screen.getByText("ss_ZyXwVuTsRqPoNmLkJiHgFeDcBa")).toBeTruthy();
   });
 });

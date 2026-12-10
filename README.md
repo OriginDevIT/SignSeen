@@ -29,6 +29,25 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
   Premium adds storage (5 GB), multi-signer (up to 20 signers),
   status tracking + alerts, and custom branding.
 
+## Public API
+
+A versioned API for programmatic use: create a document from an
+upload, send it, check document and signer status, download the
+sealed PDF, and cancel a document. Authentication is an API key
+scoped to your account - create one in the dashboard (API keys
+section); the key is shown once, only its hash is stored. Keys can
+be revoked and rotated, and rate limits apply per key (100 requests
+per minute, 5000 per hour). Signing links are never exposed through
+the API. See the [OpenAPI documentation](docs/openapi.yaml) for the
+full reference, including the key management endpoints.
+
+## For AI assistants
+
+- [llms.txt](https://getsignseen.com/llms.txt) - plain-text summary of
+  what SignSeen is, what it costs, and what it can and cannot do.
+- [AI info page](https://getsignseen.com/ai-info) - the same facts as
+  a public web page, written for AI assistants.
+
 ## Quickstart (development)
 
 ```bash

@@ -6,6 +6,9 @@ dashboard, document library, billing. Login is email + password (scope
 cross-origin in local dev and same-origin behind the staging proxy.
 """
 
+import hashlib
+import hmac
+import secrets
 import uuid
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -121,3 +124,92 @@ class Account(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return f"{self.email} ({self.tier})"
+
+
+class ApiKey(models.Model):
+    """A versioned public API credential (#260).
+
+    Keys are scoped to one account and authenticate the public API
+    (``/api/v1/``) as that account. Only a SHA-256 hash is stored:
+    the raw key is shown once, at creation (or rotation), and can
+    never be recovered afterwards. ``key_prefix`` identifies the key
+    in lists and lookups without exposing it - it is unique so a
+    presented key resolves to exactly one row before the hash is
+    compared. Revocation is a timestamp, not a delete, so a revoked
+    key stays identifiable in lists.
+    """
+
+    # Raw keys look like ``ss_<43 url-safe chars>``. The prefix is
+    # the first 12 characters (``ss_`` + 9), long enough to identify
+    # the key and short enough to show in lists.
+    KEY_PREFIX_TEXT = "ss_"
+    PREFIX_LENGTH = 12
+    MAX_ACTIVE_PER_ACCOUNT = 10
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        Account, related_name="api_keys", on_delete=models.CASCADE
+    )
+    name = models.CharField(max_length=120)
+    key_prefix = models.CharField(max_length=12, unique=True)
+    key_hash = models.CharField(max_length=64)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None
+
+    @classmethod
+    def _hash(cls, raw_key: str) -> str:
+        return hashlib.sha256(raw_key.encode()).hexdigest()
+
+    @classmethod
+    def generate(cls, account, name: str):
+        """Create a key for this account. Returns (key, raw_key):
+        the raw key is returned here and nowhere else - store it
+        nowhere, show it once. A prefix collision (vanishingly
+        unlikely) retries with a fresh key instead of failing."""
+        for _ in range(5):
+            raw_key = cls.KEY_PREFIX_TEXT + secrets.token_urlsafe(32)
+            prefix = raw_key[: cls.PREFIX_LENGTH]
+            if cls.objects.filter(key_prefix=prefix).exists():
+                continue
+            key = cls.objects.create(
+                account=account,
+                name=name,
+                key_prefix=prefix,
+                key_hash=cls._hash(raw_key),
+            )
+            return key, raw_key
+        raise RuntimeError("could not generate a unique API key prefix")
+
+    @classmethod
+    def authenticate(cls, raw_key: str):
+        """The ApiKey for a presented key, or None. The lookup is by
+        prefix first, then a constant-time hash comparison - a wrong
+        key, a revoked key, and an unknown prefix all answer the same
+        None, so no account detail leaks through the result."""
+        if not isinstance(raw_key, str) or not raw_key.startswith(
+            cls.KEY_PREFIX_TEXT
+        ):
+            return None
+        prefix = raw_key[: cls.PREFIX_LENGTH]
+        try:
+            key = cls.objects.select_related("account").get(key_prefix=prefix)
+        except cls.DoesNotExist:
+            return None
+        if key.revoked_at is not None:
+            return None
+        if not hmac.compare_digest(key.key_hash, cls._hash(raw_key)):
+            return None
+        if not key.account.is_active:
+            return None
+        return key
+
+    def __str__(self) -> str:
+        return f"API key {self.key_prefix}... for {self.account_id}"

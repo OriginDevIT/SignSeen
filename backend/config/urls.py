@@ -7,6 +7,7 @@ urlpatterns = [
     path("api/auth/", include("apps.accounts.urls")),
     path("api/billing/", include("apps.billing.urls")),
     path("api/", include("apps.signing.urls")),
+    path("api/v1/", include("apps.publicapi.urls")),
 ]
 
 if settings.DEBUG:

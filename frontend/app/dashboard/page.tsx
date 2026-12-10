@@ -8,20 +8,26 @@ import SigningLinkPanel from "../../components/SigningLinkPanel";
 import UpgradeAction from "../../components/UpgradeAction";
 import {
   ApiError,
+  createApiKey,
   deleteDocument,
   getAuthToken,
   getBranding,
+  listApiKeys,
   logout,
   mediaUrl,
   myAccount,
   myDashboard,
   openBillingPortal,
+  revokeApiKey,
+  rotateApiKey,
   setAlertsEnabled,
   pauseBilling,
   resumeBilling,
   startCheckout,
   updateBranding,
   type AccountInfo,
+  type ApiKeyCreated,
+  type ApiKeyInfo,
   type BrandingInfo,
   type DashboardData,
   type DocumentInfo,
@@ -108,6 +114,15 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<DocTab>("in-progress");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
+  const [newKeyName, setNewKeyName] = useState("");
+  // The full key, shown once after creation or rotation - the server
+  // never returns it again.
+  const [createdKey, setCreatedKey] = useState<ApiKeyCreated | null>(null);
+  const [apiKeysMsg, setApiKeysMsg] = useState("");
+  const [busyApiKeys, setBusyApiKeys] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getAuthToken()) {
@@ -120,12 +135,14 @@ export default function DashboardPage() {
         // parallel instead of one after another: the page renders
         // nothing until account and dashboard resolve, so the
         // sequential version paid a full round trip per call.
-        const [acct, d, b] = await Promise.all([
+        const [acct, d, b, keys] = await Promise.all([
           myAccount(),
           myDashboard(),
           // Branding is a settings extra; a failure here shouldn't
           // take down the whole dashboard.
           getBranding().catch(() => null),
+          // API keys likewise: a failure loads an empty list.
+          listApiKeys().catch(() => []),
         ]);
         setAccount(acct);
         setDash(d);
@@ -134,6 +151,7 @@ export default function DashboardPage() {
           setBrandName(b.brand_name);
           setBrandColor(b.brand_color);
         }
+        setApiKeys(keys);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           router.replace("/login");
@@ -233,6 +251,58 @@ export default function DashboardPage() {
       setBrandingMsg(err instanceof Error ? err.message : "Could not save branding");
     } finally {
       setBusyBranding(false);
+    }
+  };
+
+  // API keys (#260): the raw key is shown once, at creation or
+  // rotation - the list below carries the prefix only.
+  const createKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setApiKeysMsg("");
+    setCreatedKey(null);
+    setBusyApiKeys(true);
+    try {
+      const created = await createApiKey(newKeyName.trim());
+      setApiKeys((prev) => [created, ...prev]);
+      setCreatedKey(created);
+      setNewKeyName("");
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not create key");
+    } finally {
+      setBusyApiKeys(false);
+    }
+  };
+
+  const revokeKey = async (keyId: string) => {
+    setApiKeysMsg("");
+    setBusyKeyId(keyId);
+    try {
+      const revoked = await revokeApiKey(keyId);
+      setApiKeys((prev) =>
+        prev.map((k) => (k.id === keyId ? revoked : k))
+      );
+      setConfirmRevokeId(null);
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not revoke key");
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
+
+  const rotateKey = async (keyId: string) => {
+    setApiKeysMsg("");
+    setCreatedKey(null);
+    setBusyKeyId(keyId);
+    try {
+      const created = await rotateApiKey(keyId);
+      setCreatedKey(created);
+      // The old key is revoked server-side: reload the list so it
+      // shows revoked instead of staying active here.
+      setApiKeys(await listApiKeys());
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not rotate key");
+    } finally {
+      setBusyKeyId(null);
     }
   };
 
@@ -495,6 +565,130 @@ export default function DashboardPage() {
             </p>
           )}
         </div>
+      </div>
+
+      <div style={card}>
+        <h2 style={{ margin: "0 0 0.25rem", fontSize: "1.15rem" }}>API keys</h2>
+        <p style={{ opacity: 0.65, margin: "0 0 1rem", fontSize: "0.9rem" }}>
+          Keys for the versioned public API (/api/v1/) - see the
+          OpenAPI documentation in the repository (docs/openapi.yaml).
+          A key acts as your account, so keep it secret. The full key
+          is shown once, when created or rotated.
+        </p>
+        {createdKey && (
+          <div
+            style={{
+              border: "1px solid #fbbf24",
+              background: "#fffbeb",
+              borderRadius: "0.5rem",
+              padding: "0.75rem",
+              marginBottom: "1rem",
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+              Copy this key now - it cannot be shown again.
+            </div>
+            <code
+              style={{
+                display: "block",
+                wordBreak: "break-all",
+                marginTop: "0.5rem",
+                fontSize: "0.9rem",
+              }}
+            >
+              {createdKey.key}
+            </code>
+            <button
+              onClick={() => setCreatedKey(null)}
+              style={{ ...ghost, marginTop: "0.75rem" }}
+            >
+              Done
+            </button>
+          </div>
+        )}
+        <form
+          onSubmit={createKey}
+          style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+        >
+          <input
+            type="text"
+            value={newKeyName}
+            onChange={(e) => setNewKeyName(e.target.value)}
+            placeholder="Key name, e.g. CI runner"
+            aria-label="New API key name"
+            style={{ flex: 1, minWidth: "12rem", padding: "0.6rem 0.7rem", border: "1px solid #d1d5db", borderRadius: 8, fontSize: "1rem" }}
+          />
+          <button type="submit" disabled={busyApiKeys || !newKeyName.trim()} style={button}>
+            {busyApiKeys ? "Creating…" : "Create key"}
+          </button>
+        </form>
+        {apiKeysMsg && (
+          <p style={{ color: "#b91c1c", margin: "0.75rem 0 0", fontSize: "0.9rem" }}>{apiKeysMsg}</p>
+        )}
+        {apiKeys.length === 0 ? (
+          <p style={{ opacity: 0.6, margin: "1rem 0 0", fontSize: "0.9rem" }}>
+            No API keys yet.
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "1rem" }}>
+            {apiKeys.map((k) => (
+              <div
+                key={k.id}
+                data-testid={`api-key-row-${k.id}`}
+                style={{ border: "1px solid #e5e7eb", borderRadius: "0.5rem", padding: "0.75rem" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+                  <div style={{ fontWeight: 600 }}>{k.name}</div>
+                  <div style={{ fontSize: "0.85rem", opacity: 0.6 }}>
+                    {k.revoked_at ? "revoked" : "active"}
+                  </div>
+                </div>
+                <div style={{ fontSize: "0.85rem", opacity: 0.6, marginTop: "0.25rem" }}>
+                  {k.key_prefix}… · created {new Date(k.created_at).toLocaleString()}
+                  {k.last_used_at
+                    ? ` · last used ${new Date(k.last_used_at).toLocaleString()}`
+                    : " · never used"}
+                </div>
+                {!k.revoked_at && (
+                  <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <button
+                      onClick={() => rotateKey(k.id)}
+                      disabled={busyKeyId === k.id}
+                      style={ghost}
+                    >
+                      {busyKeyId === k.id ? "…" : "Rotate"}
+                    </button>
+                    {confirmRevokeId === k.id ? (
+                      <>
+                        <span style={{ fontSize: "0.9rem" }}>
+                          Revoke this key? It stops working immediately.
+                        </span>
+                        <button
+                          onClick={() => revokeKey(k.id)}
+                          disabled={busyKeyId === k.id}
+                          style={ghost}
+                        >
+                          {busyKeyId === k.id ? "Revoking…" : "Confirm revoke"}
+                        </button>
+                        <button
+                          onClick={() => setConfirmRevokeId(null)}
+                          disabled={busyKeyId === k.id}
+                          style={ghost}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => setConfirmRevokeId(k.id)} style={ghost}>
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {dash.documents.length === 0 ? (
