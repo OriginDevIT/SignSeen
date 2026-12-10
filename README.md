@@ -143,6 +143,23 @@ volume), which is more than the Free plan's $5 of usage, so the
 full stack runs on Pay As You Go. A fresh-account end-to-end deploy
 test has not been run yet.
 
+## Deploy the full stack to DigitalOcean App Platform
+
+[![Deploy to DO](https://www.deploytodo.com/do-btn-blue.svg)](https://cloud.digitalocean.com/apps/new?repo=https://github.com/OriginDevIT/SignSeen/tree/main)
+
+DigitalOcean App Platform hosts the whole stack as one app - the
+Django API and the Next.js web app behind a single domain, a
+Postgres dev database, and the daily lifecycle jobs as scheduled
+jobs - defined in `.do/app.yaml` and `.do/deploy.template.yaml`
+(see **[docs/digitalocean.md](docs/digitalocean.md)**). SMTP for
+real mail, Stripe for premium, and Google sign-in are external
+services to provision first; without SMTP, signers receive no
+copies. About $24 a month at the smallest sizes (API 1 GB, web
+512 MB, dev database). App Platform has no persistent storage, so
+uploaded documents are wiped on every redeploy - this path is for
+trying the app out, not for keeping signed documents. A
+fresh-account end-to-end deploy test has not been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)

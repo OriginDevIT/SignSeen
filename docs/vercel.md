@@ -14,7 +14,7 @@ The API host owns everything the frontend does not:
 
 | Dependency | Where it lives | What to provision |
 |---|---|---|
-| Django API | API host | A running SignSeen API (compose stack per [docs/self-hosting.md](self-hosting.md), or one of the one-click API deploys: #279 Railway ([docs/railway.md](railway.md)), #280 Render, #281 Fly.io ([docs/flyio.md](flyio.md)), #282 DigitalOcean App Platform). Migrations run on API startup. |
+| Django API | API host | A running SignSeen API (compose stack per [docs/self-hosting.md](self-hosting.md), or one of the one-click API deploys: #279 Railway ([docs/railway.md](railway.md)), #280 Render, #281 Fly.io ([docs/flyio.md](flyio.md)), #282 DigitalOcean App Platform ([docs/digitalocean.md](digitalocean.md))). Migrations run on API startup. |
 | Database | API host | Postgres, via the API host (`DATABASE_URL` on the API side). The frontend never talks to the database, so the Deploy button provisions no Vercel Postgres store. |
 | Storage | API host disk | Uploaded documents, evidence photos, and sealed PDFs live on the API host's disk (`MEDIA_ROOT`). Vercel's filesystem is ephemeral and the frontend stores nothing there. Free accounts are capped at 100 MB total storage, premium at 5 GB (enforced by the API). Documents are capped at 25 MB each. |
 | Mail | API host SMTP | An SMTP account (`EMAIL_HOST` and friends on the API side) for signed-copy delivery and password resets. Without it, mail is only logged to the API console and **signers receive no copies**. |
