@@ -97,6 +97,14 @@ class Account(AbstractBaseUser, PermissionsMixin):
     brand_name = models.CharField(max_length=120, blank=True, default="")
     brand_color = models.CharField(max_length=7, blank=True, default="")
     brand_logo = models.FileField(upload_to="branding/", null=True, blank=True)
+    # Two-step authentication (#264): a TOTP authenticator app.
+    # totp_secret holds the Fernet-encrypted base32 secret (see
+    # apps.accounts.two_step) and is only set once setup is confirmed;
+    # totp_pending_secret holds the encrypted secret of a setup in
+    # progress, until the account proves it by entering a valid code.
+    two_step_enabled = models.BooleanField(default=False)
+    totp_secret = models.CharField(max_length=255, blank=True, default="")
+    totp_pending_secret = models.CharField(max_length=255, blank=True, default="")
     # Signing alerts (viewed / expiring-soon emails) are a premium
     # feature; accounts can opt out. Default on for premium accounts.
     alerts_enabled = models.BooleanField(default=True)
@@ -213,3 +221,33 @@ class ApiKey(models.Model):
 
     def __str__(self) -> str:
         return f"API key {self.key_prefix}... for {self.account_id}"
+
+
+class RecoveryCode(models.Model):
+    """A single-use fallback code for two-step authentication (#264).
+
+    Ten are minted when two-step is enabled (and on regeneration).
+    Only the SHA-256 hash is stored - the plaintext is shown once,
+    at creation, and can never be recovered afterwards. A code is
+    spent by stamping used_at; spent codes stay on file so a reuse
+    attempt is distinguishable from a never-issued code, but both
+    answer the same failure. Disabling two-step deletes all codes.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        Account, related_name="recovery_codes", on_delete=models.CASCADE
+    )
+    code_hash = models.CharField(max_length=64)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    @property
+    def is_used(self) -> bool:
+        return self.used_at is not None
+
+    def __str__(self) -> str:
+        return f"Recovery code for {self.account_id} (used: {self.is_used})"

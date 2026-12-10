@@ -21,6 +21,7 @@ protobuf==7.36.2
 psutil==7.2.2
 psycopg==3.3.6
 psycopg-binary==3.3.6
+pyotp==2.12.5
 pycparser==3.11
 pydyf==0.13.0
 Pygments==2.21.0

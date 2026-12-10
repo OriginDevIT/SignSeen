@@ -58,6 +58,13 @@ tags:
       under the account's web login, like API keys. See
       docs/webhooks.md for the events, the payload, signature
       verification, and retry behaviour.
+  - name: Two-step authentication
+    description: >-
+      Optional TOTP second factor for account sign-in. Managed
+      under the account's web login, never under an API key, so a
+      leaked key cannot change the account's second factor. See
+      docs/two-step-authentication.md. They live under /api/auth/,
+      outside the /api/v1/ version prefix.
 security:
   - ApiKeyAuth: []
 paths:
@@ -410,6 +417,203 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: The key is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/login/two-step/:
+    post:
+      tags: [Two-step authentication]
+      summary: Complete sign-in with the second factor
+      description: >-
+        Second step of sign-in for a two-step account. The
+        challenge token came from the password or Google sign-in
+        after the first factor checked out. Present a TOTP code
+        from the authenticator app, or a single-use recovery code.
+        Too many failed attempts invalidate the challenge, so the
+        sign-in must start over. A wrong code, an expired
+        challenge, and an unknown token all answer the same 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token]
+              properties:
+                challenge_token:
+                  type: string
+                  description: The challenge token from the first-factor sign-in.
+                code:
+                  type: string
+                  description: The 6-digit TOTP code from the authenticator app.
+                  example: "123456"
+                recovery_code:
+                  type: string
+                  description: A single-use recovery code, instead of the TOTP code.
+                  example: ABCD-EFGH-IJKL
+      responses:
+        "200":
+          description: Signed in; the session token is returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, account]
+                properties:
+                  token:
+                    type: string
+                    description: DRF session token for the web login.
+                  account:
+                    type: object
+                    description: The account payload, including two_step_enabled.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/auth/two-step/setup/:
+    post:
+      tags: [Two-step authentication]
+      summary: Start two-step setup
+      description: >-
+        Mints a TOTP secret and holds it pending until the account
+        proves it by entering a valid code (confirm). Returns the
+        secret and otpauth:// URI for the authenticator app (QR
+        code or manual entry). Starting setup again replaces the
+        pending secret. 409 when two-step is already enabled.
+      security:
+        - WebAuth: []
+      responses:
+        "200":
+          description: Pending secret created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoStepSetup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is already enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/confirm/:
+    post:
+      tags: [Two-step authentication]
+      summary: Confirm setup and enable two-step
+      description: >-
+        A valid TOTP code for the pending secret enables two-step
+        and mints the ten recovery codes, returned once. A wrong
+        code leaves setup in progress.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: Two-step enabled; recovery codes shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is already enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/disable/:
+    post:
+      tags: [Two-step authentication]
+      summary: Disable two-step
+      description: >-
+        Requires the second factor itself - a TOTP code, or a
+        recovery code - so a stolen session token alone cannot
+        strip the account's second factor. All recovery codes are
+        deleted with it.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+                recovery_code:
+                  type: string
+                  example: ABCD-EFGH-IJKL
+      responses:
+        "200":
+          description: Two-step disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: two-step authentication disabled
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is not enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/recovery-codes/:
+    post:
+      tags: [Two-step authentication]
+      summary: Generate fresh recovery codes
+      description: >-
+        Replaces the account's recovery codes with a fresh set,
+        returned once. Requires a current TOTP code - a recovery
+        code cannot mint its own replacements.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: Fresh recovery codes, shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is not enabled.
           content:
             application/json:
               schema:
@@ -836,6 +1040,35 @@ components:
               type: string
               description: The full key, shown once. Copy it now - it cannot be recovered.
               example: ss_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg
+    TwoStepSetup:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          description: >-
+            The TOTP secret (base32), for manual entry in the
+            authenticator app. Shown once, at setup.
+          example: JBSWY3DPEHPK3PXP
+        otpauth_url:
+          type: string
+          description: >-
+            The otpauth:// URI for the same secret, shown as a QR
+            code by the profile page.
+          example: otpauth://totp/SignSeen:a%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=SignSeen
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          description: >-
+            Ten single-use recovery codes, shown once. Each works
+            for one sign-in or to disable two-step; only hashes
+            are stored.
+          items:
+            type: string
+            example: ABCD-EFGH-IJKL
     WebhookEndpoint:
       type: object
       required: [id, url, events, secret_prefix, is_active, disabled_at, consecutive_failures, created_at, updated_at]
