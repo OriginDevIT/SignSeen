@@ -254,7 +254,7 @@ export default function Home() {
           <div style={card}>
             <p style={cardTitle}>Self-hosted - free forever</p>
             <p style={cardText}>
-              SignSeen is AGPL-3.0 open source. Run the whole stack
+              SignSeen is GPL-3.0 open source. Run the whole stack
               yourself with Docker - same code as the hosted service, your
               infrastructure, your data. See the self-hosting guide in the
               repository.
@@ -328,7 +328,7 @@ export default function Home() {
         }}
       >
         <span>
-          SignSeen - open source under AGPL-3.0 · Operated by Origin
+          SignSeen - open source under GPL-3.0 · Operated by Origin
           Development &amp; IT
         </span>
         <span>
