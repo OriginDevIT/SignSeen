@@ -12,6 +12,10 @@ concern. Drafts are the exception: a draft older than 30 days is
 removed entirely, files included - a draft was never sent, so there
 is nothing to keep. Expiry is operational, not ceremonial, so no audit
 events are recorded (the hash chain covers the signing ceremony itself).
+Expired sessions and documents DO emit a document.expired webhook
+event (#261): expiry is exactly the kind of state change an
+integration needs to hear about, and the webhook log - unlike the
+audit chain - is the integration's record.
 """
 
 from datetime import timedelta
@@ -20,6 +24,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from apps.signing.models import Document, SigningSession
+from apps.webhooks.events import emit_event
 
 
 class Command(BaseCommand):
@@ -31,20 +36,34 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         now = timezone.now()
 
-        expired_sessions = SigningSession.objects.filter(
-            status=SigningSession.Status.PENDING, expires_at__lt=now
+        # Sessions are expired one row at a time (not a bulk update)
+        # so each one can emit its document.expired webhook event
+        # with the session as the signer it is about. A session whose
+        # document has no owner emits nothing (emit_event no-ops).
+        expired_sessions = list(
+            SigningSession.objects.filter(
+                status=SigningSession.Status.PENDING, expires_at__lt=now
+            ).select_related("document")
         )
-        n_sessions = expired_sessions.update(status=SigningSession.Status.EXPIRED)
+        for session in expired_sessions:
+            session.status = SigningSession.Status.EXPIRED
+            session.save(update_fields=["status"])
+            emit_event("document.expired", session.document, session)
+        n_sessions = len(expired_sessions)
 
         cutoff = now - timedelta(days=30)
-        stale_docs = (
+        stale_docs = list(
             Document.objects.filter(
                 status=Document.Status.PENDING, created_at__lt=cutoff
             )
             .exclude(sessions__status=SigningSession.Status.PENDING)
             .distinct()
         )
-        n_docs = stale_docs.update(status=Document.Status.EXPIRED)
+        for doc in stale_docs:
+            doc.status = Document.Status.EXPIRED
+            doc.save(update_fields=["status"])
+            emit_event("document.expired", doc)
+        n_docs = len(stale_docs)
 
         stale_drafts = Document.objects.filter(
             status=Document.Status.DRAFT, created_at__lt=cutoff

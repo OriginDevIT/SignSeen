@@ -58,6 +58,11 @@ urlpatterns = [
         name="session-sign",
     ),
     path(
+        "sessions/<str:token>/decline/",
+        views.decline_session,
+        name="session-decline",
+    ),
+    path(
         "sessions/<str:token>/signer-email/",
         views.set_signer_email,
         name="session-signer-email",

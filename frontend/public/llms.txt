@@ -61,6 +61,9 @@
 - Use the versioned public API (`/api/v1/`, documented in
   `docs/openapi.yaml`) with an API key: create and send documents,
   check status, download the sealed PDF, and cancel documents.
+- Register webhook endpoints (`docs/webhooks.md`) to receive signed
+  JSON payloads for document events (sent, viewed, signed,
+  completed, declined, expired) instead of polling for status.
 - Senders can sign in with email or Google; signers never need an
   account.
 

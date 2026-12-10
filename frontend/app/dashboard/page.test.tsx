@@ -5,16 +5,23 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import DashboardPage from "./page";
 import {
   createApiKey,
+  createWebhook,
   deleteDocument,
+  deleteWebhook,
   getAuthToken,
   getBranding,
   listApiKeys,
+  listWebhookDeliveries,
+  listWebhooks,
   myAccount,
   myDashboard,
   revokeApiKey,
   rotateApiKey,
+  rotateWebhookSecret,
   startCheckout,
+  updateWebhook,
   type ApiKeyInfo,
+  type WebhookEndpointInfo,
 } from "../../lib/api";
 
 vi.mock("next/navigation", () => {
@@ -39,6 +46,12 @@ vi.mock("../../lib/api", async (importOriginal) => {
     createApiKey: vi.fn(),
     revokeApiKey: vi.fn(),
     rotateApiKey: vi.fn(),
+    listWebhooks: vi.fn(),
+    createWebhook: vi.fn(),
+    updateWebhook: vi.fn(),
+    deleteWebhook: vi.fn(),
+    rotateWebhookSecret: vi.fn(),
+    listWebhookDeliveries: vi.fn(),
   };
 });
 
@@ -94,6 +107,7 @@ function loadDashboard(
   documents: ReturnType<typeof doc>[],
   premium = false,
   keys: ApiKeyInfo[] = [],
+  hooks: WebhookEndpointInfo[] = [],
 ) {
   vi.mocked(getAuthToken).mockReturnValue("token-1");
   vi.mocked(myAccount).mockResolvedValue(
@@ -111,6 +125,7 @@ function loadDashboard(
   });
   vi.mocked(getBranding).mockRejectedValue(new Error("no branding"));
   vi.mocked(listApiKeys).mockResolvedValue(keys);
+  vi.mocked(listWebhooks).mockResolvedValue(hooks);
   render(<DashboardPage />);
 }
 
@@ -474,5 +489,167 @@ describe("DashboardPage API keys (#260)", () => {
       screen.getByText("Copy this key now - it cannot be shown again.")
     ).toBeTruthy();
     expect(screen.getByText("ss_ZyXwVuTsRqPoNmLkJiHgFeDcBa")).toBeTruthy();
+  });
+});
+
+describe("DashboardPage webhooks (#261)", () => {
+  const ENDPOINT: WebhookEndpointInfo = {
+    id: "ep-1",
+    url: "https://example.com/hooks/signseen",
+    events: ["document.sent", "document.signed"],
+    secret_prefix: "whsec_AbCdEf",
+    is_active: true,
+    disabled_at: null,
+    consecutive_failures: 0,
+    created_at: "2026-12-10T00:00:00Z",
+    updated_at: "2026-12-10T00:00:00Z",
+  };
+
+  it("lists endpoints with prefix only, and shows the empty state otherwise", async () => {
+    loadDashboard([], false, [], [ENDPOINT]);
+
+    expect(await screen.findByText("https://example.com/hooks/signseen")).toBeTruthy();
+    expect(screen.getByText(/whsec_AbCdEf/)).toBeTruthy();
+    expect(screen.getByText(/document.sent, document.signed/)).toBeTruthy();
+    expect(screen.getByText("active")).toBeTruthy();
+  });
+
+  it("shows the empty state when there are no endpoints", async () => {
+    loadDashboard([]);
+
+    expect(await screen.findByText("No webhook endpoints yet.")).toBeTruthy();
+  });
+
+  it("shows the new signing secret once after creation, then hides it on dismiss", async () => {
+    vi.mocked(createWebhook).mockResolvedValue({
+      ...ENDPOINT,
+      secret: "whsec_AbCdEfGhIjKlMnOpQrStUvWxYz",
+    });
+    loadDashboard([]);
+
+    await screen.findByText("No webhook endpoints yet.");
+    fireEvent.change(screen.getByLabelText("New webhook endpoint URL"), {
+      target: { value: "https://example.com/hooks/signseen" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create endpoint" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(createWebhook)).toHaveBeenCalledWith(
+        "https://example.com/hooks/signseen",
+        [
+          "document.sent",
+          "document.viewed",
+          "document.signed",
+          "document.completed",
+          "document.declined",
+          "document.expired",
+        ]
+      )
+    );
+    expect(
+      screen.getByText("Copy this signing secret now - it cannot be shown again.")
+    ).toBeTruthy();
+    expect(screen.getByText("whsec_AbCdEfGhIjKlMnOpQrStUvWxYz")).toBeTruthy();
+    expect(screen.getByText("https://example.com/hooks/signseen")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      screen.queryByText("whsec_AbCdEfGhIjKlMnOpQrStUvWxYz")
+    ).toBeNull();
+  });
+
+  it("disables and re-enables an endpoint", async () => {
+    vi.mocked(updateWebhook).mockResolvedValue({
+      ...ENDPOINT,
+      is_active: false,
+      disabled_at: "2026-12-10T01:00:00Z",
+    });
+    loadDashboard([], false, [], [ENDPOINT]);
+
+    await screen.findByText("https://example.com/hooks/signseen");
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(updateWebhook)).toHaveBeenCalledWith("ep-1", {
+        is_active: false,
+      })
+    );
+    await waitFor(() => expect(screen.getByText("disabled")).toBeTruthy());
+  });
+
+  it("rotates a secret and shows the replacement once", async () => {
+    vi.mocked(rotateWebhookSecret).mockResolvedValue({
+      ...ENDPOINT,
+      secret_prefix: "whsec_ZyXwVu",
+      secret: "whsec_ZyXwVuTsRqPoNmLkJiHgFeDcBa",
+    });
+    loadDashboard([], false, [], [ENDPOINT]);
+
+    await screen.findByText("https://example.com/hooks/signseen");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate secret" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(rotateWebhookSecret)).toHaveBeenCalledWith("ep-1")
+    );
+    expect(
+      screen.getByText("Copy this signing secret now - it cannot be shown again.")
+    ).toBeTruthy();
+    expect(screen.getByText("whsec_ZyXwVuTsRqPoNmLkJiHgFeDcBa")).toBeTruthy();
+  });
+
+  it("shows the delivery log for an endpoint", async () => {
+    vi.mocked(listWebhookDeliveries).mockResolvedValue({
+      deliveries: [
+        {
+          id: "dl-1",
+          endpoint_id: "ep-1",
+          event_type: "document.sent",
+          event_id: "evt-1",
+          document_id: "doc-1",
+          payload: { type: "document.sent" },
+          status: "delivered",
+          attempts: 1,
+          next_attempt_at: null,
+          last_status_code: 200,
+          last_error: "",
+          delivered_at: "2026-12-10T00:01:00Z",
+          created_at: "2026-12-10T00:00:00Z",
+        },
+      ],
+      page: 1,
+      page_size: 50,
+      total: 1,
+    });
+    loadDashboard([], false, [], [ENDPOINT]);
+
+    await screen.findByText("https://example.com/hooks/signseen");
+    fireEvent.click(screen.getByRole("button", { name: "Deliveries" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(listWebhookDeliveries)).toHaveBeenCalledWith("ep-1")
+    );
+    expect(screen.getByText("document.sent", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByText(/delivered/)).toBeTruthy();
+  });
+
+  it("asks for confirmation before deleting, then removes the endpoint", async () => {
+    vi.mocked(deleteWebhook).mockResolvedValue(undefined);
+    loadDashboard([], false, [], [ENDPOINT]);
+
+    await screen.findByText("https://example.com/hooks/signseen");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(vi.mocked(deleteWebhook)).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Delete this endpoint\? Its delivery log goes with it./)
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+    await waitFor(() =>
+      expect(vi.mocked(deleteWebhook)).toHaveBeenCalledWith("ep-1")
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("https://example.com/hooks/signseen")).toBeNull()
+    );
   });
 });

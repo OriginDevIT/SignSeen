@@ -41,6 +41,16 @@ per minute, 5000 per hour). Signing links are never exposed through
 the API. See the [OpenAPI documentation](docs/openapi.yaml) for the
 full reference, including the key management endpoints.
 
+**Webhooks**: register an endpoint URL in the dashboard (Webhooks
+section) and SignSeen delivers a signed JSON payload for each
+document event - sent, viewed, signed, completed, declined,
+expired - so integrations do not have to poll for status. Every
+delivery carries an HMAC signature header over the payload plus a
+timestamp, for verification and replay rejection; failed
+deliveries retry with backoff and are logged per endpoint, and an
+endpoint that keeps failing is auto-disabled. See
+[docs/webhooks.md](docs/webhooks.md).
+
 ## For AI assistants
 
 - [llms.txt](https://getsignseen.com/llms.txt) - plain-text summary of

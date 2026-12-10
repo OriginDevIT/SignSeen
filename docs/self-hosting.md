@@ -65,6 +65,8 @@ cron on the host (times are examples):
 30 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py send_expiry_alerts
 # Billing lifecycle: suspended 180d -> expired; expired 180d -> documents purged
 45 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py enforce_billing_lifecycle
+# Webhook retries: failed deliveries retry with backoff (docs/webhooks.md)
+* * * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py process_webhook_retries
 ```
 
 ### Announcing a terms change
