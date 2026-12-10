@@ -13,7 +13,10 @@ no certificates to install.
 Feature-complete and in pre-launch hardening: accounts, freemium tiers
 with Stripe billing, multi-signer workflows, signing alerts, custom
 branding, document fields, and scripted end-to-end tests are all in.
-The hosted service runs at [getsignseen.com](https://getsignseen.com).
+The staging deployment is live at
+[staging.getsignseen.com](https://staging.getsignseen.com). The
+production host, getsignseen.com, is not live yet - it will serve a
+coming-soon page first, then the full product at launch.
 
 ## What it does
 
@@ -24,9 +27,10 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
 - **Sealed**: the signed PDF carries a completion certificate and a
   hash-chained audit record (timestamps, device evidence, photo check),
   so tampering is detectable.
-- **Freemium**: free = 1 pending document, 30 days, 1 signer, 100 MB,
-  attribution mark. Premium adds storage (5 GB), multi-signer, status
-  tracking + alerts, and custom branding.
+- **Freemium**: free = 1 pending document, 30 days, 2 signers (the
+  second signer must be you, the sender), 100 MB, attribution mark.
+  Premium adds storage (5 GB), multi-signer (up to 10 signers),
+  status tracking + alerts, and custom branding.
 
 ## Quickstart (development)
 

@@ -156,7 +156,7 @@ export default function SignupPage() {
               checked={plan === "annual"}
               onChange={() => setPlan("annual")}
             />
-            Premium - $50/yr - 20 signers per document, 5 GB storage,
+            Premium - $50/yr - 10 signers per document, 5 GB storage,
             sequential signing, photo-required, custom branding, signing
             alerts
           </label>
@@ -167,7 +167,7 @@ export default function SignupPage() {
               checked={plan === "monthly"}
               onChange={() => setPlan("monthly")}
             />
-            Premium - $5/mo - 20 signers per document, 5 GB storage,
+            Premium - $5/mo - 10 signers per document, 5 GB storage,
             sequential signing, photo-required, custom branding, signing
             alerts
           </label>
