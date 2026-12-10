@@ -66,12 +66,22 @@ embed URL serves one signer; the session API never exposes another
 signer's token or link. See
 [docs/embedded-signing.md](docs/embedded-signing.md).
 
+**MCP server**: let an AI assistant act on the product directly -
+create and send documents, check document and signer status, and
+download the sealed PDF - through the Model Context Protocol over
+stdio, authenticated with an API key. The tools call the same
+public API, so the same limits and signing-link privacy apply. See
+[docs/mcp-server.md](docs/mcp-server.md).
+
 ## For AI assistants
 
 - [llms.txt](https://getsignseen.com/llms.txt) - plain-text summary of
   what SignSeen is, what it costs, and what it can and cannot do.
 - [AI info page](https://getsignseen.com/ai-info) - the same facts as
   a public web page, written for AI assistants.
+- [MCP server](docs/mcp-server.md) - let an AI assistant create and
+  send documents, check status, and download the sealed PDF, over
+  the Model Context Protocol with an API key.
 
 ## Quickstart (development)
 
@@ -118,6 +128,4 @@ PR - please keep them green.
 
 ## License
 
-SignSeen is open source under the GNU Affero General Public License v3.0 - see [LICENSE](LICENSE).
-
-A commercial license is available for embedding SignSeen in proprietary products or for use that cannot comply with AGPL terms. Contact info@origindev.com.
+SignSeen is open source under the GNU General Public License v3.0 - see [LICENSE](LICENSE).

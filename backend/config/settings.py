@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.publicapi",
     "apps.webhooks",
+    "apps.mcpserver",
 ]
 
 MIDDLEWARE = [

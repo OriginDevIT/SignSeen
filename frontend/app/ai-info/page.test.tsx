@@ -42,6 +42,14 @@ describe("AI info page (#277)", () => {
     );
   });
 
+  it("lists the MCP server", () => {
+    const { container } = render(<AiInfoPage />);
+    expect(container.textContent).toContain("MCP server");
+    expect(container.textContent).toContain(
+      "create and send documents, check document and"
+    );
+  });
+
   it("has the plain-English section and links to key pages", () => {
     const { container } = render(<AiInfoPage />);
     expect(container.textContent).toContain(

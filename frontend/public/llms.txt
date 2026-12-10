@@ -23,9 +23,7 @@
   laws, for the vast majority of documents (contracts, NDAs, HR forms,
   waivers, consent forms), provided both sides agreed to sign
   electronically and the record is kept.
-- Open source under AGPL-3.0. A commercial license is available for
-  embedding SignSeen in proprietary products or for use that cannot
-  comply with AGPL terms.
+- Open source under GPL-3.0.
 - Operated by Origin Development & IT. The hosted service runs at
   https://getsignseen.com with no human handling documents.
 
@@ -69,6 +67,12 @@
   chromeless and reports progress with `signseen:*` events; a host
   loader is served at `/embed.js`. One embed URL per signer; the
   session API never exposes another signer's token or link.
+- Let an AI assistant use the product through the MCP server
+  (`docs/mcp-server.md`): a stdio Model Context Protocol server,
+  authenticated with an API key, exposing tools to create and send
+  documents, check document and signer status, and download the
+  sealed PDF, with the same limits and signing-link privacy as the
+  public API.
 - Senders can sign in with email or Google; signers never need an
   account.
 

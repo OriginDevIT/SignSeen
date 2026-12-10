@@ -66,9 +66,7 @@ export default function AiInfoPage() {
         library, or send with just an email address. Signers never need
         an account. The hosted service runs at getsignseen.com and is
         operated by Origin Development &amp; IT. The same code can be
-        self-hosted for free under AGPL-3.0; a commercial license is
-        available for embedding SignSeen in proprietary products or for
-        use that cannot comply with AGPL terms.
+        self-hosted for free under GPL-3.0.
       </p>
 
       <h2 style={{ fontSize: "1.15rem", margin: "2rem 0 0.5rem" }}>
@@ -130,6 +128,14 @@ export default function AiInfoPage() {
           create and send documents, check status, download the sealed
           PDF, and cancel documents. Signing links are never exposed
           through the API.
+        </li>
+        <li>
+          An MCP server (docs/mcp-server.md in the repository) lets
+          an AI assistant use the product over the Model Context
+          Protocol: create and send documents, check document and
+          signer status, and download the sealed PDF, authenticated
+          with an API key, with the same limits and signing-link
+          privacy as the public API.
         </li>
         <li>
           If a Premium payment fails, premium features pause but
