@@ -180,6 +180,29 @@ Launch Stack button yet - it needs the template published to a
 public S3 URL first. A fresh-account end-to-end deploy test has not
 been run yet.
 
+## Deploy the full stack to GCP
+
+GCP hosts the whole stack as Terraform-managed resources - the
+Django API and the Next.js web app as Cloud Run services, Cloud
+SQL Postgres, a Cloud Storage bucket mounted as the media volume,
+and the daily lifecycle jobs as Cloud Run Jobs triggered by Cloud
+Scheduler - defined in `gcp/main.tf` and deployed with one command,
+`bash gcp/deploy.sh <project-id>` (see
+**[docs/gcp.md](docs/gcp.md)**). SMTP for real mail, Stripe for
+premium, and Google sign-in are external services to provision
+first; without SMTP, signers receive no copies. About $10 a month
+at the smallest sizes (Cloud SQL `db-f1-micro` plus storage; both
+services scale to zero inside Cloud Run's free tier at low
+traffic). Unlike DigitalOcean, documents survive redeploys here -
+they live in the Cloud Storage bucket, not on a container's disk.
+Both services serve HTTPS with managed certificates, and the
+images are built and pushed by hand before the template is applied.
+There is no Deploy button: the Cloud Run Button deploys one service
+only, and Open in Cloud Shell gives this repository no credentials,
+so the script is the one-click path. The database has a public IP
+with password auth - use a generated password. A fresh-account
+end-to-end deploy test has not been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)

@@ -248,3 +248,10 @@ e2e/gallery-manifest.jsonl
 
 # TypeScript incremental build cache — local only, never tracked (#35)
 *.tsbuildinfo
+
+# Terraform - local only, never tracked (#272). State holds the
+# database password and the Django secret key in plain text.
+gcp/.terraform/
+gcp/*.tfstate
+gcp/*.tfstate.backup
+gcp/terraform.tfvars
