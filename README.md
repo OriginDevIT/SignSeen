@@ -126,6 +126,23 @@ is the floor for the full stack. A fresh-account end-to-end deploy
 test has not been run yet, and the Deploy button link is added once
 the owner publishes the Railway template from the working project.
 
+## Deploy the full stack to Fly.io
+
+Fly.io hosts the whole stack as two apps - the Django API and the
+Next.js web app, each with its own `fly.toml` (`backend/fly.toml`,
+`frontend/fly.toml`) - plus a Managed Postgres cluster, Upstash
+Redis, a media volume, and the daily lifecycle jobs as scheduled
+machines (see **[docs/flyio.md](docs/flyio.md)**). SMTP for real
+mail, Stripe for premium, and Google sign-in are external services
+to provision first; without SMTP, signers receive no copies. Fly.io
+has no template system, so there is no Deploy button link to add -
+the one-click path is the dashboard Launch UI, which deploys from
+the repo's `fly.toml` files. About $15 a month at the smallest
+sizes (API 1 GB, web 512 MB, Managed Postgres Developer, 5 GB
+volume), which is more than the Free plan's $5 of usage, so the
+full stack runs on Pay As You Go. A fresh-account end-to-end deploy
+test has not been run yet.
+
 ## Development
 
 ### Backend (Django + DRF)
