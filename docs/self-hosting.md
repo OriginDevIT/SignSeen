@@ -1,6 +1,6 @@
 # Self-hosting SignSeen
 
-SignSeen is AGPL-3.0 open source. This guide runs the production stack -
+SignSeen is GPL-3.0 open source. This guide runs the production stack -
 Django API behind **gunicorn**, the Next.js app as a **production build**,
 Postgres, Redis (shared cache for the verify rate limiter and the
 login-failure counter), and Caddy for automatic HTTPS - on one Linux host

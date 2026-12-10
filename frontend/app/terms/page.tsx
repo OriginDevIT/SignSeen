@@ -16,7 +16,7 @@ export default function TermsPage() {
         an electronic signature service operated by Origin Development
         &amp; IT (“ODIT”, “we”, “us”). SignSeen is available as a hosted
         service at getsignseen.com and as open-source software under the
-        GNU Affero General Public License v3.0. These Terms apply to the
+        GNU General Public License v3.0. These Terms apply to the
         hosted service. By using the hosted service, creating an account,
         sending a document, or signing a document through it, you agree
         to these Terms.
@@ -238,7 +238,7 @@ export default function TermsPage() {
         </li>
         <li>
           <strong>Open source:</strong> the SignSeen software is licensed
-          under AGPL-3.0. If you self-host it, your use of the software is
+          under GPL-3.0. If you self-host it, your use of the software is
           governed by that license, not by these Terms.
         </li>
       </ul>
