@@ -90,7 +90,7 @@ below are the spec's assertions, kept here for reference.
 20. **Second signing session on one document**: POST a second session
     for a different signer email.
     - ✅ 201: multi-signer documents take one session per signer, up to
-      the tier cap (2 free, 10 premium). A session on a document that is
+      the tier cap (2 free, 20 premium). A session on a document that is
       no longer pending → 409: "document is no longer pending signature."
 
 ## E. Accounts, dashboard, email (Phase 4)
