@@ -34,6 +34,8 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from apps.core.client_ip import client_ip
+
 from .hashing import verify_chain
 from .models import AuditEvent, Document, SigningSession
 from .views import _utc_timestamp
@@ -69,24 +71,9 @@ _SEAL_RE = r"[0-9a-fA-F]{64}"
 MAX_CERTIFICATE_PAGES = 6
 
 
-_MAX_IP_LEN = 45  # longest possible textual IP address (IPv6)
-
-
 def _client_ip(request) -> str:
-    """Client IP for rate limiting.
-
-    Never trust X-Forwarded-For: proxies append the peer IP, so the
-    first entry is whatever the client claimed, and a spoofed value
-    buys a fresh rate-limit bucket. Cloudflare overwrites
-    CF-Connecting-IP with the real client IP, so prefer it; direct
-    connections fall back to the peer IP (REMOTE_ADDR). The value is
-    capped at the longest possible textual IP so a forged header
-    cannot make an unbounded cache key.
-    """
-    connecting = request.META.get("HTTP_CF_CONNECTING_IP", "").strip()
-    if connecting:
-        return connecting[:_MAX_IP_LEN]
-    return request.META.get("REMOTE_ADDR", "")[:_MAX_IP_LEN]
+    """Client IP for rate limiting (see apps.core.client_ip)."""
+    return client_ip(request)
 
 
 def _rate_limited(ip: str) -> str | None:
