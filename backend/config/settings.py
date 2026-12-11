@@ -84,6 +84,22 @@ EMAIL_VERIFICATION_RESEND_MAX = _env_int("EMAIL_VERIFICATION_RESEND_MAX", 5)
 EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
     "EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS", 3600
 )
+# Auth rate limits (#331): a higher per-email login failure cap
+# across addresses (the per email-plus-address cap above still
+# applies first), password-reset request caps per address-plus-email
+# and per email, and a signup attempt cap per address-plus-email.
+LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL = _env_int(
+    "LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL", 50
+)
+PASSWORD_RESET_MAX_PER_IP_EMAIL = _env_int(
+    "PASSWORD_RESET_MAX_PER_IP_EMAIL", 5
+)
+PASSWORD_RESET_MAX_PER_EMAIL = _env_int("PASSWORD_RESET_MAX_PER_EMAIL", 10)
+PASSWORD_RESET_RATE_WINDOW_SECONDS = _env_int(
+    "PASSWORD_RESET_RATE_WINDOW_SECONDS", 3600
+)
+SIGNUP_MAX_PER_IP_EMAIL = _env_int("SIGNUP_MAX_PER_IP_EMAIL", 10)
+SIGNUP_RATE_WINDOW_SECONDS = _env_int("SIGNUP_RATE_WINDOW_SECONDS", 3600)
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
