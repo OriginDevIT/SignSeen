@@ -27,6 +27,7 @@ import { CEREMONY_STEPS } from "../lib/ceremony";
 import { fieldBox } from "../lib/fieldBox";
 import {
   getEmbedParentOrigin,
+  isValidParentOrigin,
   postEmbedEvent,
   type EmbedEvent,
 } from "../lib/embed";
@@ -278,7 +279,7 @@ export interface SigningCeremonyProps {
   embedded?: boolean;
   /** Host origin events are addressed to. When omitted in embedded
    * mode, the embed page's `parent` query parameter is used when
-   * valid, else `*`. */
+   * valid; without a valid parent origin, no event is delivered. */
   parentOrigin?: string | null;
 }
 
@@ -287,12 +288,13 @@ export default function SigningCeremony({
   embedded = false,
   parentOrigin,
 }: SigningCeremonyProps) {
-  /** Where embed events go: the explicit prop, else the page's
-   * `parent` parameter when valid, else `*` (the event payloads
-   * carry no token or link, so `*` is safe - origin-scoped
-   * delivery is still recommended). */
-  const embedTargetOrigin =
-    parentOrigin ?? getEmbedParentOrigin() ?? "*";
+  /** Where embed events go: the explicit prop when it is a valid
+   * parent origin, else the page's `parent` parameter when valid,
+   * else nowhere - events are never posted to `*` or to an
+   * unvalidated origin. */
+  const embedTargetOrigin = isValidParentOrigin(parentOrigin)
+    ? parentOrigin
+    : getEmbedParentOrigin();
 
   /** Post one embed event; silent unless embedded. */
   const emitEmbed = (event: EmbedEvent) => {

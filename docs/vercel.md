@@ -44,8 +44,10 @@ If you prefer the dashboard over the button:
    preset as Next.js from `frontend/package.json`.
 3. Leave the build, install, and output settings at their defaults.
    The project config in `frontend/vercel.json` pins the framework
-   and adds two safe response headers (`X-Content-Type-Options`,
-   `Referrer-Policy`).
+   and mirrors the security headers from `frontend/next.config.ts`
+   (Content-Security-Policy, `X-Content-Type-Options`,
+   `Referrer-Policy`, `Permissions-Policy`, and framing denied
+   except on `/embed/*`).
 4. Add the environment variables from section 3, then **Deploy**.
 
 ## 3. Environment variables
@@ -98,12 +100,13 @@ Vercel origin never talks to Django directly by hostname.
 
 - **Frontend only.** The API, database, storage, mail, and cron jobs
   all live on the API host (section 0). Vercel runs no part of them.
-- **No framing headers on purpose.** The frontend is deliberately
-  served without `X-Frame-Options` / `frame-ancestors` restrictions:
-  embedded signing ([docs/embedded-signing.md](embedded-signing.md))
-  presents the signing ceremony inside a host application's iframe,
-  and a framing ban would break it. `frontend/vercel.json` adds only
-  headers that cannot break framing.
+- **Framing denied except for the embed route.** Every page is
+  served with `X-Frame-Options: DENY` and a CSP
+  `frame-ancestors 'none'`, except `/embed/*`, which stays
+  frameable by https parents so embedded signing
+  ([docs/embedded-signing.md](embedded-signing.md)) keeps working
+  inside a host application's iframe. `frontend/vercel.json`
+  mirrors the security headers in `frontend/next.config.ts`.
 - **Preview deployments share the API.** Every pull request gets a
   preview URL, and it talks to the same `NEXT_PUBLIC_API_URL` unless
   you override the variable for the Preview scope - so a preview

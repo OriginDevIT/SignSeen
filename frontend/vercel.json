@@ -1,1 +1,73 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","framework":"nextjs","headers":[{"headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"}],"source":"/(.*)"}]}
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "headers": [
+    {
+      "source": "/((?!embed(?:/|$)).*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com; font-src 'self' data: https://*.leadconnectorhq.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com wss://*.leadconnectorhq.com https://accounts.google.com; frame-src https://*.leadconnectorhq.com https://accounts.google.com; frame-ancestors 'none'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'self'; object-src 'none'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=()"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
+      ]
+    },
+    {
+      "source": "/embed/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com; font-src 'self' data: https://*.leadconnectorhq.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com wss://*.leadconnectorhq.com https://accounts.google.com; frame-src https://*.leadconnectorhq.com https://accounts.google.com; frame-ancestors https: http://localhost:* http://127.0.0.1:*; form-action 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'self'; object-src 'none'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/embed",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://*.leadconnectorhq.com https://accounts.google.com; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com; font-src 'self' data: https://*.leadconnectorhq.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:* https://*.leadconnectorhq.com wss://*.leadconnectorhq.com https://accounts.google.com; frame-src https://*.leadconnectorhq.com https://accounts.google.com; frame-ancestors https: http://localhost:* http://127.0.0.1:*; form-action 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'self'; object-src 'none'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=()"
+        }
+      ]
+    }
+  ]
+}

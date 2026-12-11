@@ -71,6 +71,13 @@ describe("EmbedSignPage (#262)", () => {
   let postSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    // Events are delivered only to a valid parent origin: an https
+    // host origin in the embed URL, never `*`.
+    window.history.replaceState(
+      {},
+      "",
+      "/embed/s/tok-1?parent=https://app.example.com"
+    );
     postSpy = vi.spyOn(window, "postMessage").mockImplementation(() => {});
     vi.mocked(getSession).mockResolvedValue(SESSION as never);
   });
@@ -96,6 +103,10 @@ describe("EmbedSignPage (#262)", () => {
     await screen.findByText("Contract");
     const messages = postedMessages(postSpy);
     expect(messages).toContainEqual({ type: "signseen:ready" });
+    // Every event is addressed to the validated parent origin.
+    for (const call of postSpy.mock.calls) {
+      expect(call[1]).toBe("https://app.example.com");
+    }
     expect(messages).toContainEqual({ type: "signseen:step", step: "intro" });
     // The token is the bearer credential: it must never appear in
     // an event payload, whatever the host page does with events.
@@ -162,4 +173,20 @@ describe("EmbedSignPage (#262)", () => {
       expect(JSON.stringify(message)).not.toContain("tok-1");
     }
   });
+  it("posts nothing when the parent origin is missing or insecure", async () => {
+    window.history.replaceState({}, "", "/embed/s/tok-1");
+    render(<EmbedSignPage />);
+    await screen.findByText("Contract");
+    expect(postSpy).not.toHaveBeenCalled();
+    cleanup();
+    window.history.replaceState(
+      {},
+      "",
+      "/embed/s/tok-1?parent=http://app.example.com"
+    );
+    render(<EmbedSignPage />);
+    await screen.findByText("Contract");
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
 });
