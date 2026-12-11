@@ -4,14 +4,28 @@
 # Automatic HTTPS via Let's Encrypt; no cert management needed.
 
 {$DOMAIN} {
-	handle /api/* {
-		# Rebuild X-Forwarded-For from CF-Connecting-IP (Cloudflare
-		# overwrites it with the real client IP). Proxies only append
-		# the peer IP to X-Forwarded-For, so a client-seeded chain
-		# starts with whatever the client claimed and must never
-		# reach the app.
+	# Rebuild X-Forwarded-For instead of passing the client's chain
+	# through: proxies only append the peer IP, so a client-seeded
+	# chain starts with whatever the client claimed and must never
+	# reach the app. Behind Cloudflare, CF-Connecting-IP carries the
+	# real client IP (Cloudflare overwrites it). Without Cloudflare
+	# the header is absent and the direct peer address is the client
+	# address; an unconditional header_up from the absent header
+	# would blank X-Forwarded-For. See docs/self-hosting.md for the
+	# client-IP behavior of each setup.
+	@api_cloudflare {
+		path /api/*
+		header CF-Connecting-IP *
+	}
+	handle @api_cloudflare {
 		reverse_proxy api:8000 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		}
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {remote_host}
 		}
 	}
 
