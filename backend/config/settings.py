@@ -4,7 +4,18 @@ import os
 import urllib.parse
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Development-only secret values that must never serve production:
+# the settings default, the base compose stack value, and the
+# placeholder the one-click deploy specs ship for replacement.
+_DEV_SECRET_KEYS = {
+    "dev-only-insecure-key",
+    "dev-only-secret-key-change-me",
+    "replace-with-a-generated-secret-before-deploying",
+}
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key")
 
@@ -25,7 +36,38 @@ def _env_int(name: str, default: int) -> int:
 
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
+    if host.strip()
+]
+
+# Fail closed (#313): local development stays zero-config, but a
+# deployment that turns DEBUG off must bring a real secret and an
+# explicit host list. Starting with the published development
+# secret, a placeholder, a short secret, or any-host acceptance is
+# a misconfiguration, not a deployment - refuse to start and say
+# which value is wrong.
+if not DEBUG:
+    if (
+        not SECRET_KEY.strip()
+        or SECRET_KEY in _DEV_SECRET_KEYS
+        or len(SECRET_KEY) < 32
+    ):
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY must be set to a generated secret of "
+            "at least 32 characters when DJANGO_DEBUG is off - "
+            "generate one with: python3 -c \"import secrets; "
+            'print(secrets.token_urlsafe(50))\""'
+        )
+    if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
+        raise ImproperlyConfigured(
+            "DJANGO_ALLOWED_HOSTS must list the deployment's "
+            "hostnames when DJANGO_DEBUG is off - the wildcard is "
+            "a development default. Platform health checks do not "
+            "need an entry: /api/health/ answers without host "
+            "validation."
+        )
 
 INSTALLED_APPS = [
     "corsheaders",
@@ -44,6 +86,9 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
+    # Ahead of the host check: platform health checks arrive with
+    # an internal IP as Host (see apps.core.middleware).
+    "apps.core.middleware.HealthCheckMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",

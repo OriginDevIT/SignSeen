@@ -240,9 +240,12 @@ Variables listed with a blank default mean the app default
 applies. Variables the template omits also mean the app default
 applies - they are omitted on purpose, not forgotten:
 
-- `DJANGO_ALLOWED_HOSTS` is omitted: the default is `*` (see
-  `backend/config/settings.py`), and a restricted list would
-  answer Cloud Run's own startup probe with 400.
+- `DJANGO_ALLOWED_HOSTS` is set by the template: `.run.app` on
+  the API service, `localhost` on the jobs (which serve no HTTP).
+  The app refuses to start with the wildcard host list when
+  `DEBUG` is off; Cloud Run's startup probe needs no entry,
+  because `/api/health/` answers without host validation. Add a
+  custom domain to the API value when one is mapped.
 - `TWO_STEP_ENCRYPTION_KEY` and `WEBHOOK_ENCRYPTION_KEY` are
   omitted: when unset, both are derived from
   `DJANGO_SECRET_KEY`, so the API service and the jobs decrypt
@@ -415,9 +418,9 @@ the 5 jobs here cost about $0.20 a month after that.
   needs an external SMTP account (GCP has no native SMTP
   service); the cache needs a Redis endpoint, or the app runs on
   the per-process cache fallback.
-- **No `DJANGO_ALLOWED_HOSTS` in the template.** See section 4:
-  the default is `*`, and a restricted list would answer Cloud
-  Run's own startup probe with 400.
+- **`DJANGO_ALLOWED_HOSTS` is the Cloud Run suffix.** See
+  section 4: add a custom domain to the API value when one is
+  mapped.
 - **One region.** The template is region-agnostic - deploy in
   the region you want - but the app runs in that one region;
   change regions by deploying a second stack, not by editing

@@ -391,9 +391,11 @@ resource "google_project_iam_member" "scheduler_token_creator" {
 
 # --- Shared container environment -------------------------------------------
 # Plain (non-secret) environment for the API service and the jobs.
-# DJANGO_ALLOWED_HOSTS is omitted on purpose: the default is `*`
-# (see backend/config/settings.py), and a restricted list would
-# answer Cloud Run's own startup probe with 400. TWO_STEP_ENCRYPTION_KEY
+# DJANGO_ALLOWED_HOSTS names the Cloud Run domain suffix on the API
+# (add a custom domain here when one is mapped) and localhost on
+# the jobs, which serve no HTTP: the app refuses the wildcard when
+# DEBUG is off, and /api/health/ answers without host validation,
+# so Cloud Run's startup probe needs no entry. TWO_STEP_ENCRYPTION_KEY
 # and WEBHOOK_ENCRYPTION_KEY are omitted on purpose: when unset,
 # both are derived from DJANGO_SECRET_KEY, so the API service and
 # the jobs decrypt identically.
@@ -402,6 +404,7 @@ locals {
 
   api_plain_env = {
     DJANGO_DEBUG            = "0"
+    DJANGO_ALLOWED_HOSTS    = ".run.app"
     DJANGO_BEHIND_TLS_PROXY = "1"
     # Cloud Run always serves HTTPS (managed TLS on *.run.app), so
     # secure cookies and HSTS are on unconditionally - unlike the
@@ -431,6 +434,7 @@ locals {
   # expiry-alert and reminder emails build their links from it.
   job_plain_env = {
     DJANGO_DEBUG            = "0"
+    DJANGO_ALLOWED_HOSTS    = "localhost"
     FRONTEND_URL            = local.app_url
     EMAIL_BACKEND           = var.email_backend
     EMAIL_HOST              = var.email_host

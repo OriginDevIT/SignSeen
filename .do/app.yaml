@@ -31,11 +31,11 @@
 #     bindable variables are not available to Dockerfile builds).
 #
 # Deliberately NOT set here:
-#   DJANGO_ALLOWED_HOSTS - App Platform health checks arrive at the
-#     container's internal IP, so a restricted list answers the
-#     check with 400 and the deploy is marked failed. Leaving it
-#     unset keeps Django's default ("*"); the platform edge only
-#     routes the app's own domains to the service.
+#   DJANGO_ALLOWED_HOSTS is set in the spec: the App Platform domain
+#     suffix on the API, localhost on the jobs (which serve no
+#     HTTP). Health checks need no entry - /api/health/ answers
+#     without host validation. Add a custom domain to the API value
+#     when one is attached.
 #   EMAIL_BACKEND / EMAIL_PORT / EMAIL_USE_TLS - the app defaults
 #     (console backend, port 587, TLS on) are the desired values;
 #     set them in the dashboard only if mail needs different ones.
@@ -91,6 +91,9 @@ services:
       - key: DJANGO_DEBUG
         scope: RUN_TIME
         value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: .ondigitalocean.app
       # TLS terminates at the DigitalOcean edge; trust its forwarded proto.
       - key: DJANGO_BEHIND_TLS_PROXY
         scope: RUN_TIME
@@ -220,6 +223,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
 
   # Daily lifecycle jobs (docs/self-hosting.md section 4). Each job
   # runs the backend image on its own schedule and carries the API's
@@ -254,6 +263,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
       - key: FRONTEND_URL
         scope: RUN_TIME
         value: ${APP_URL}
@@ -282,6 +297,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
       - key: FRONTEND_URL
         scope: RUN_TIME
         value: ${APP_URL}
@@ -324,6 +345,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
       - key: FRONTEND_URL
         scope: RUN_TIME
         value: ${APP_URL}
@@ -366,6 +393,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
       - key: FRONTEND_URL
         scope: RUN_TIME
         value: ${APP_URL}
@@ -432,6 +465,12 @@ jobs:
         scope: RUN_TIME
         type: SECRET
         value: replace-with-a-generated-secret-before-deploying
+      - key: DJANGO_DEBUG
+        scope: RUN_TIME
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        scope: RUN_TIME
+        value: localhost
       - key: FRONTEND_URL
         scope: RUN_TIME
         value: ${APP_URL}

@@ -18,8 +18,9 @@ const REPO_DIR = join(__dirname, "..");
  * on the API container's ephemeral disk and are wiped on every
  * redeploy - the guide must say so, and must not pretend a volume
  * exists. And App Platform health checks arrive at the container's
- * internal IP, so a restricted DJANGO_ALLOWED_HOSTS answers the
- * check with 400 - the spec deliberately omits it.
+ * internal IP, but /api/health/ answers without host validation,
+ * so the spec sets an explicit DJANGO_ALLOWED_HOSTS (the app
+ * refuses the wildcard when DEBUG is off).
  */
 describe("DigitalOcean deploy (#282)", () => {
   const appSpec = () =>
@@ -57,11 +58,13 @@ describe("DigitalOcean deploy (#282)", () => {
     // The secret key is a placeholder the deployer must replace.
     expect(file).toContain("DJANGO_SECRET_KEY");
     expect(file).toContain("replace-with-a-generated-secret-before-deploying");
-    // Health checks arrive at the container's internal IP, so a
-    // restricted list would answer the check with 400: the spec
-    // must not set DJANGO_ALLOWED_HOSTS as an env var at all (the
-    // header comment above explains the omission).
-    expect(file).not.toMatch(/- key: DJANGO_ALLOWED_HOSTS/);
+    // Explicit host list (the app refuses the wildcard when DEBUG
+    // is off): the App Platform suffix on the API, localhost on
+    // the jobs. Health checks need no entry - /api/health/
+    // answers without host validation.
+    expect(file).toMatch(/- key: DJANGO_ALLOWED_HOSTS/);
+    expect(file).toContain("value: .ondigitalocean.app");
+    expect(file).toContain("value: localhost");
     // A blank EMAIL_BACKEND would break mail sending instead of
     // falling back to the console backend, so the spec must omit
     // it rather than blank it.
@@ -170,7 +173,8 @@ describe("DigitalOcean deploy (#282)", () => {
     expect(file).toContain("replace-with-a-generated-secret-before-deploying");
     expect(file).toContain("https://<your-app>.ondigitalocean.app");
     expect(file).not.toMatch(/- key: EMAIL_BACKEND/);
-    expect(file).not.toMatch(/- key: DJANGO_ALLOWED_HOSTS/);
+    expect(file).toMatch(/- key: DJANGO_ALLOWED_HOSTS/);
+    expect(file).toContain("value: .ondigitalocean.app");
   });
 
   it("docs/digitalocean.md covers the database, storage, mail, jobs, limits, and costs", () => {

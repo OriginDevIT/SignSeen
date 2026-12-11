@@ -210,11 +210,12 @@ Parameters listed with a blank default mean the app default
 applies. Parameters the template omits also mean the app default
 applies - they are omitted on purpose, not forgotten:
 
-- `DJANGO_ALLOWED_HOSTS` is omitted: load balancer health checks
-  arrive at the container's private IP, so a restricted list
-  answers the check with 503 and the deploy is marked failed.
-  Leaving it unset keeps Django's default (`*`); the load
-  balancer only routes the app's own domains to the services.
+- `DJANGO_ALLOWED_HOSTS` is set by the template: the load balancer
+  suffix (`.elb.amazonaws.com`), plus the custom domain on an
+  HTTPS stack. The app refuses to start with the wildcard host
+  list when `DEBUG` is off; health checks need no entry, because
+  `/api/health/` answers without host validation even though the
+  checks arrive at the container's private IP.
 - `TWO_STEP_ENCRYPTION_KEY` and `WEBHOOK_ENCRYPTION_KEY` are
   omitted: when unset, both are derived from
   `DJANGO_SECRET_KEY`, so the API service and the scheduled tasks
@@ -354,9 +355,9 @@ you are not billed while a job is idle between runs.
   so only verified addresses receive mail until production access
   is granted); the cache needs an ElastiCache endpoint, or the app
   runs on the per-process cache fallback.
-- **No `DJANGO_ALLOWED_HOSTS` in the template.** See section 4:
-  health checks arrive at the container's private IP, so a
-  restricted list would answer the check with 503.
+- **`DJANGO_ALLOWED_HOSTS` is the load balancer suffix.** See
+  section 4: add a custom domain to the task definition value if
+  the stack serves one beyond the `DomainName` parameter.
 - **One region.** The template is region-agnostic - deploy the
   stack in the region you want - but the app runs in that one
   region; change regions by creating a second stack, not by

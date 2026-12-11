@@ -80,8 +80,8 @@ services:
     # which is fine: migrations only touch the database.
     preDeployCommand: python manage.py migrate
     # Render sets PORT (default 10000); the container must listen
-    # on it. The Dockerfile's own command is the dev server, so
-    # the start command overrides it with gunicorn (2 workers,
+    # on it. The Dockerfile's own command binds 8000, so the start
+    # command overrides it with gunicorn on $PORT (2 workers,
     # matching the production compose overlay).
     startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 180
     # Uploaded documents, evidence photos, and sealed PDFs live
@@ -244,6 +244,12 @@ services:
           name: signseen-api
           type: web
           envVarKey: DJANGO_SECRET_KEY
+      # Jobs serve no HTTP: DEBUG off with a localhost host list,
+      # so no job container runs development defaults.
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
       - key: FRONTEND_URL
         fromService:
           name: signseen-web
@@ -274,6 +280,12 @@ services:
           name: signseen-api
           type: web
           envVarKey: DJANGO_SECRET_KEY
+      # Jobs serve no HTTP: DEBUG off with a localhost host list,
+      # so no job container runs development defaults.
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
       - key: FRONTEND_URL
         fromService:
           name: signseen-web
@@ -335,6 +347,12 @@ services:
           name: signseen-api
           type: web
           envVarKey: DJANGO_SECRET_KEY
+      # Jobs serve no HTTP: DEBUG off with a localhost host list,
+      # so no job container runs development defaults.
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
       - key: FRONTEND_URL
         fromService:
           name: signseen-web
@@ -392,6 +410,12 @@ services:
           name: signseen-api
           type: web
           envVarKey: DJANGO_SECRET_KEY
+      # Jobs serve no HTTP: DEBUG off with a localhost host list,
+      # so no job container runs development defaults.
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
       - key: FRONTEND_URL
         fromService:
           name: signseen-web
@@ -472,6 +496,12 @@ services:
           name: signseen-api
           type: web
           envVarKey: DJANGO_SECRET_KEY
+      # Jobs serve no HTTP: DEBUG off with a localhost host list,
+      # so no job container runs development defaults.
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: localhost
       - key: FRONTEND_URL
         fromService:
           name: signseen-web

@@ -147,7 +147,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 The production overlay already sets: `DJANGO_DEBUG=0`, a required
 secret key, host allow-listing to your domain, HSTS (1 year), secure
 session/CSRF cookies, `X-Frame-Options: DENY`, and TLS via Caddy with
-the API trusting its `X-Forwarded-Proto`.
+the API trusting its `X-Forwarded-Proto`. With `DJANGO_DEBUG=0` the
+app also refuses to start on a missing, placeholder, or short
+secret key, or on a wildcard host list - a deployment that forgets
+either fails loudly instead of serving with development defaults.
 
 Built into the app:
 

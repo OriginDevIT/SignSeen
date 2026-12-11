@@ -28,7 +28,7 @@ kill_timeout = 30
   # rolls out; a failed migration stops the deploy. The release
   # machine has no volume attached, which is fine: migrations only
   # touch the database. The app machines run gunicorn (below), not
-  # the Dockerfile's migrate-then-runserver command.
+  # the Dockerfile's migrate-then-gunicorn command.
   release_command = "python manage.py migrate"
 
 [processes]

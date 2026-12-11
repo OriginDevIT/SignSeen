@@ -16,8 +16,9 @@ const REPO_DIR = join(__dirname, "..");
  * builds and pushes the two images to the ECR repositories the
  * template creates - the services fail to pull until the push
  * lands. The load balancer health checks arrive at the container's
- * private IP, so a restricted DJANGO_ALLOWED_HOSTS answers the
- * check with 503 - the template deliberately omits it. And the
+ * private IP, but /api/health/ answers without host validation,
+ * so the template sets an explicit DJANGO_ALLOWED_HOSTS (the app
+ * refuses the wildcard when DEBUG is off). And the
  * app's session cookies are Secure-flagged whenever DEBUG is off,
  * so a plain-HTTP stack must set DJANGO_SECURE_COOKIES to 0 or
  * nobody can sign in - the template flips it (and HSTS) on only
@@ -63,11 +64,12 @@ describe("AWS deploy (#271)", () => {
     expect(file).toContain("DjangoSecretKey");
     expect(file).toContain("DBPassword");
     expect(file).toContain("NoEcho: true");
-    // Health checks arrive at the container's private IP, so a
-    // restricted list would answer the check with 503: the template
-    // must not set DJANGO_ALLOWED_HOSTS as an env var at all (the
-    // header comment above explains the omission).
-    expect(file).not.toMatch(/- Name: DJANGO_ALLOWED_HOSTS/);
+    // Explicit host list (the app refuses the wildcard when DEBUG
+    // is off): the load balancer suffix, plus the custom domain on
+    // an HTTPS stack. Health checks need no entry - /api/health/
+    // answers without host validation.
+    expect(file).toMatch(/- Name: DJANGO_ALLOWED_HOSTS/);
+    expect(file).toContain(".elb.amazonaws.com");
   });
 
   it("the template defines the web service with a build-time API URL", () => {

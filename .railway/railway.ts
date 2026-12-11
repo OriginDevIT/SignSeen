@@ -153,6 +153,9 @@ export default defineRailway(() => {
   const cronEnv = {
     ...djangoEnv,
     DJANGO_SECRET_KEY: api.env.DJANGO_SECRET_KEY,
+    // Jobs serve no HTTP, but the app refuses to start with the
+    // wildcard host list when DEBUG is off.
+    DJANGO_ALLOWED_HOSTS: "localhost",
   };
   const backendSource = github("OriginDevIT/SignSeen", {
     rootDirectory: "backend",

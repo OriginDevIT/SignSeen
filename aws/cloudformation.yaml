@@ -44,12 +44,13 @@
 #   DjangoSecretKey  - generate one; never ship a placeholder:
 #     python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 #
+# DJANGO_ALLOWED_HOSTS is set on the API task definition to the
+# load balancer suffix (plus the custom domain on an HTTPS stack).
+# Load balancer health checks arrive at the container's private
+# IP, but /api/health/ answers without host validation, so the
+# restricted list does not fail the check.
+#
 # Deliberately NOT set here:
-#   DJANGO_ALLOWED_HOSTS - the load balancer health checks arrive at
-#     the container's private IP, so a restricted list answers the
-#     check with 503 and the deploy is marked failed. Leaving it
-#     unset keeps Django's default ("*"); the load balancer only
-#     routes the app's own domains to the services.
 #   EMAIL_BACKEND / EMAIL_PORT / EMAIL_USE_TLS - unlike the other
 #     one-click paths, these ARE parameters here (EmailBackend,
 #     EmailPort, EmailUseTls): a CloudFormation stack is updated by
@@ -590,6 +591,11 @@ Resources:
               Value: !Ref DjangoSecretKey
             - Name: DJANGO_DEBUG
               Value: "0"
+            # Explicit host list: the app refuses to start with the
+            # wildcard when DEBUG is off. Health checks need no
+            # entry - /api/health/ answers without host validation.
+            - Name: DJANGO_ALLOWED_HOSTS
+              Value: !If [UseHttps, !Sub "${DomainName},.elb.amazonaws.com", ".elb.amazonaws.com"]
             # TLS terminates at the load balancer; trust its
             # forwarded proto.
             - Name: DJANGO_BEHIND_TLS_PROXY

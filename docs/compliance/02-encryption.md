@@ -49,9 +49,10 @@ Field-level protections the application does provide:
 - The settings default (`"dev-only-insecure-key"`) and the base
   compose value (`dev-only-secret-key-change-me`) are development
   placeholders; the self-hosting guide instructs generating a
-  random secret (`docs/self-hosting.md`). A deployment running on
-  a default secret has no meaningful encryption of TOTP or webhook
-  secrets and no session/token security (see `09-gaps.md`, G7).
+  random secret (`docs/self-hosting.md`). With `DEBUG` off the app
+  refuses to start on a development, placeholder, or short secret,
+  so a production deployment cannot run on a default secret
+  silently (see `09-gaps.md`, G7).
 - Anyone holding `SECRET_KEY` (or the dedicated Fernet keys) can
   decrypt stored TOTP and webhook secrets; the code states this
   trust level explicitly (`backend/apps/webhooks/crypto.py`).
