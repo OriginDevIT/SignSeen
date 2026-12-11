@@ -49,8 +49,11 @@ proxy must pass the public host and scheme through
 The command matches providers by issuer: re-running it for the
 same issuer updates that provider instead of creating a duplicate.
 `--client-secret` can be omitted if the secret is in the
-`SSO_CLIENT_SECRET` environment variable instead, so it need not
-land in shell history; omitting both on an update keeps the stored
+`SSO_CLIENT_SECRET` environment variable for that command run
+instead, so it need not land in shell history. That variable is
+one-time input to this command, not a runtime setting: the running
+API never reads it, and the stored secret lives encrypted in the
+database; omitting both on an update keeps the stored
 secret, and `--clear-secret` removes it for public clients (no
 secret at the code exchange). `--deactivate` hides a provider from
 the login page; `--activate` shows it again.
