@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { completeTwoStepLogin, setAuthToken } from "../../../lib/api";
 import HomeHeader from "../../../components/HomeHeader";
@@ -43,12 +43,14 @@ const button: React.CSSProperties = {
  * Landing page for the single sign-on callback (#263).
  *
  * The backend redirects here after the identity provider answers,
- * carrying one query parameter: a session token (sign-in done),
- * a two-step challenge token (the account has two-step on - the
- * code form below redeems it, like the password login page), or
- * an error message (the provider refused, or the answer could not
- * be verified). The token is stored exactly like any other login
- * and never shown on the page.
+ * carrying one URL-fragment parameter (#334): a session token
+ * (sign-in done), a two-step challenge token (the account has
+ * two-step on - the code form below redeems it, like the password
+ * login page), or an error message (the provider refused, or the
+ * answer could not be verified). The fragment is read once and
+ * cleared from history immediately, so the token never sits in
+ * the address bar or a history entry. The token is stored exactly
+ * like any other login and never shown on the page.
  */
 export default function SsoCallbackPage() {
   const router = useRouter();
@@ -58,8 +60,18 @@ export default function SsoCallbackPage() {
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const processed = useRef(false);
+
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    // Read the fragment exactly once: it is cleared below, so a
+    // second effect run would see an empty fragment and overwrite
+    // the real result with the generic error.
+    if (processed.current) return;
+    processed.current = true;
+    const params = new URLSearchParams(
+      window.location.hash.replace(/^#/, "")
+    );
+    window.history.replaceState(null, "", window.location.pathname);
     const token = params.get("token");
     if (token) {
       setAuthToken(token);
