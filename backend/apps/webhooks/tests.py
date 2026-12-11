@@ -17,7 +17,7 @@ import pymupdf
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -100,7 +100,7 @@ def _sign_session(client, token):
 
 
 def _mock_urlopen_ok(mock_urlopen, status=200):
-    """Point a patched urlopen at a fake 2xx receiver response."""
+    """Point a patched delivery opener at a fake 2xx receiver."""
     response = mock.MagicMock()
     response.status = status
     mock_urlopen.return_value.__enter__.return_value = response
@@ -132,11 +132,16 @@ def _emit_on_commit():
 @pytest.fixture(autouse=True)
 def _receiver_answers_200():
     """Deliveries attempted during a test hit a fake receiver that
-    answers 200, so no test ever touches the real network. Tests
-    for the failure paths patch urlopen again, inside the test."""
-    with mock.patch("urllib.request.urlopen") as mock_urlopen:
-        _mock_urlopen_ok(mock_urlopen)
-        yield mock_urlopen
+    answers 200, so no test ever touches the real network. The
+    receiver host is a documentation name that does not resolve to
+    a public address, so the SSRF guard runs in its local
+    development mode here; the guard tests below turn it back on
+    explicitly. Tests for the failure paths patch the opener
+    again, inside the test."""
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=True):
+        with mock.patch("apps.webhooks.delivery._open") as mock_urlopen:
+            _mock_urlopen_ok(mock_urlopen)
+            yield mock_urlopen
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +195,7 @@ def test_create_validates_url_and_events():
         "/api/auth/webhooks/", {"url": "ftp://example.com/hook"}, format="json"
     ).status_code == 400
     # Plain http to a public host would send signed payloads in the
-    # clear: rejected. Loopback http is fine for local development.
+    # clear: rejected. Loopback http is local development only.
     assert web.post(
         "/api/auth/webhooks/", {"url": "http://example.com/hook"}, format="json"
     ).status_code == 400
@@ -214,6 +219,15 @@ def test_create_validates_url_and_events():
         {"url": RECEIVER_URL, "events": "document.sent"},
         format="json",
     ).status_code == 400
+    # Loopback http is a local-development allowance only: without
+    # the development flag the SSRF guard refuses it, with the flag
+    # it registers.
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=False):
+        assert web.post(
+            "/api/auth/webhooks/",
+            {"url": "http://127.0.0.1:9000/hook"},
+            format="json",
+        ).status_code == 400
     created = _create_endpoint(web, url="http://127.0.0.1:9000/hook")
     assert created["url"] == "http://127.0.0.1:9000/hook"
 
@@ -628,7 +642,7 @@ def test_failed_delivery_schedules_a_retry_with_backoff():
         status=Document.Status.PENDING,
     )
     with mock.patch(
-        "urllib.request.urlopen",
+        "apps.webhooks.delivery._open",
         side_effect=urllib.error.HTTPError(
             RECEIVER_URL, 500, "Server Error", {}, None
         ),
@@ -664,17 +678,17 @@ def test_retry_command_delivers_when_due_and_skips_when_not():
         status=Document.Status.PENDING,
     )
     with mock.patch(
-        "urllib.request.urlopen",
+        "apps.webhooks.delivery._open",
         side_effect=urllib.error.URLError("connection refused"),
     ):
         deliveries = emit_event("document.sent", doc)
     delivery = deliveries[0]
     delivery.refresh_from_db()
     assert delivery.last_status_code is None
-    assert "connection refused" in delivery.last_error
+    assert delivery.last_error == "connection to the receiver failed"
     # Not due yet: the command attempts nothing.
     with mock.patch(
-        "urllib.request.urlopen"
+        "apps.webhooks.delivery._open"
     ) as mock_urlopen:
         _mock_urlopen_ok(mock_urlopen)
         call_command("process_webhook_retries")
@@ -683,7 +697,7 @@ def test_retry_command_delivers_when_due_and_skips_when_not():
     WebhookDelivery.objects.filter(pk=delivery.pk).update(
         next_attempt_at=timezone.now() - timedelta(seconds=1)
     )
-    with mock.patch("urllib.request.urlopen") as mock_urlopen:
+    with mock.patch("apps.webhooks.delivery._open") as mock_urlopen:
         _mock_urlopen_ok(mock_urlopen)
         call_command("process_webhook_retries")
         assert mock_urlopen.call_count == 1
@@ -709,7 +723,7 @@ def test_repeated_failures_disable_the_endpoint():
         status=Document.Status.PENDING,
     )
     with mock.patch(
-        "urllib.request.urlopen",
+        "apps.webhooks.delivery._open",
         side_effect=urllib.error.URLError("connection refused"),
     ):
         for _ in range(5):
@@ -720,7 +734,7 @@ def test_repeated_failures_disable_the_endpoint():
     assert endpoint.disabled_at is not None
     # A disabled endpoint receives nothing further.
     with mock.patch(
-        "urllib.request.urlopen"
+        "apps.webhooks.delivery._open"
     ) as mock_urlopen:
         _mock_urlopen_ok(mock_urlopen)
         assert emit_event("document.sent", doc) == []
@@ -742,7 +756,7 @@ def test_delivery_gives_up_after_max_attempts():
         attempts=5,
     )
     with mock.patch(
-        "urllib.request.urlopen",
+        "apps.webhooks.delivery._open",
         side_effect=urllib.error.URLError("connection refused"),
     ):
         assert attempt_delivery(delivery) is False
@@ -803,3 +817,187 @@ def test_openapi_spec_documents_webhook_routes():
         assert resolve(concrete).func is not None
     assert "WebhookEndpoint" in spec["components"]["schemas"]
     assert "WebhookDelivery" in spec["components"]["schemas"]
+
+
+# ---------------------------------------------------------------------------
+# SSRF guard on registration and delivery (#312)
+# ---------------------------------------------------------------------------
+
+
+def _direct_endpoint(account, url):
+    """An endpoint row written directly, bypassing registration
+    validation - the state an endpoint registered before the guard
+    existed, or before its DNS moved, is in at delivery time."""
+    prefix, ciphertext, _ = WebhookEndpoint.generate_secret()
+    return WebhookEndpoint.objects.create(
+        account=account,
+        url=url,
+        events=list(EVENT_TYPES),
+        secret_prefix=prefix,
+        secret_encrypted=ciphertext,
+    )
+
+
+def _direct_delivery(endpoint):
+    return WebhookDelivery.objects.create(
+        endpoint=endpoint,
+        event_type="document.sent",
+        payload={"type": "document.sent"},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://169.254.169.254/latest/meta-data/",  # cloud metadata
+        "https://10.0.0.5/hook",  # private
+        "https://192.168.1.10/hook",  # private
+        "https://[::1]/hook",  # loopback
+        "https://[::ffff:127.0.0.1]/hook",  # mapped loopback
+    ],
+)
+def test_registration_refuses_non_public_addresses(url):
+    account = _make_account()
+    web = _web_client(account)
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=False):
+        response = web.post(
+            "/api/auth/webhooks/", {"url": url}, format="json"
+        )
+    assert response.status_code == 400
+    assert not WebhookEndpoint.objects.filter(account=account).exists()
+
+
+@pytest.mark.django_db
+def test_registration_refuses_hostname_resolving_to_private(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **kw: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))
+        ],
+    )
+    account = _make_account()
+    web = _web_client(account)
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=False):
+        response = web.post(
+            "/api/auth/webhooks/",
+            {"url": "https://hooks.example.com/hook"},
+            format="json",
+        )
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_registration_allows_unresolvable_host_but_delivery_refuses(
+    monkeypatch,
+):
+    """An endpoint may register before its DNS propagates; delivery
+    stays strict and records a generic failure without connecting."""
+    import socket
+
+    def boom(*a, **kw):
+        raise socket.gaierror("name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", boom)
+    account = _make_account()
+    web = _web_client(account)
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=False):
+        created = _create_endpoint(web, url="https://hooks.example.com/hook")
+        endpoint = WebhookEndpoint.objects.get(pk=created["id"])
+        delivery = _direct_delivery(endpoint)
+        with mock.patch("apps.webhooks.delivery._open") as mock_open:
+            assert attempt_delivery(delivery) is False
+            assert mock_open.call_count == 0
+    delivery.refresh_from_db()
+    assert delivery.last_error == "receiver host could not be resolved"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.5/hook",
+        "http://127.0.0.1:9000/hook",
+    ],
+)
+def test_delivery_refuses_non_public_addresses(url):
+    account = _make_account()
+    endpoint = _direct_endpoint(account, url)
+    delivery = _direct_delivery(endpoint)
+    with override_settings(URL_FETCH_ALLOW_PRIVATE=False):
+        with mock.patch("apps.webhooks.delivery._open") as mock_open:
+            assert attempt_delivery(delivery) is False
+            assert mock_open.call_count == 0
+    delivery.refresh_from_db()
+    assert (
+        delivery.last_error
+        == "receiver URL does not point to a public address"
+    )
+    assert "169.254" not in delivery.last_error
+    assert "10.0.0.5" not in delivery.last_error
+
+
+@pytest.mark.django_db
+def test_delivery_refuses_redirect_to_private_address():
+    """A 3xx answer is a recorded failure, never a second request
+    to the redirect target."""
+    import urllib.error
+
+    account = _make_account()
+    endpoint = _direct_endpoint(account, RECEIVER_URL)
+    delivery = _direct_delivery(endpoint)
+    redirect = urllib.error.HTTPError(
+        RECEIVER_URL,
+        302,
+        "Found",
+        {"Location": "http://169.254.169.254/latest/meta-data/"},
+        None,
+    )
+    with mock.patch(
+        "apps.webhooks.delivery._open", side_effect=redirect
+    ) as mock_open:
+        assert attempt_delivery(delivery) is False
+        assert mock_open.call_count == 1
+    delivery.refresh_from_db()
+    assert delivery.last_status_code == 302
+    assert "redirect" in delivery.last_error
+    assert "169.254" not in delivery.last_error
+
+
+def test_redirect_handler_never_builds_a_followup_request():
+    from apps.webhooks.delivery import _NoRedirectHandler
+
+    handler = _NoRedirectHandler()
+    assert (
+        handler.redirect_request(
+            None,
+            None,
+            302,
+            "Found",
+            {},
+            "http://169.254.169.254/latest/meta-data/",
+        )
+        is None
+    )
+
+
+@pytest.mark.django_db
+def test_last_error_never_carries_raw_transport_detail():
+    import urllib.error
+
+    account = _make_account()
+    endpoint = _direct_endpoint(account, RECEIVER_URL)
+    delivery = _direct_delivery(endpoint)
+    leaky = urllib.error.URLError(
+        "[Errno 111] Connection refused to 10.0.0.5:2379 (internal)"
+    )
+    with mock.patch("apps.webhooks.delivery._open", side_effect=leaky):
+        assert attempt_delivery(delivery) is False
+    delivery.refresh_from_db()
+    assert delivery.last_error == "connection to the receiver failed"
+    assert "10.0.0.5" not in delivery.last_error
+    assert "Errno" not in delivery.last_error

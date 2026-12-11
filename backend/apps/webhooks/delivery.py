@@ -12,6 +12,13 @@ deployment runs on a schedule (e.g. every minute); it only touches
 deliveries whose next attempt is due and whose endpoint is still
 active.
 
+Every attempt re-validates the receiver URL against the shared
+SSRF guard (apps.core.urlguard) before connecting, and redirects
+are refused rather than followed - a public receiver must not be
+able to bounce a delivery to an internal address. Failure detail
+recorded on the row is a generic category only; raw transport
+errors go to the server log, never to the deliveries API.
+
 An endpoint whose deliveries keep failing is disabled after
 MAX_CONSECUTIVE_FAILURES failed attempts in a row: the endpoint
 stops receiving new events, and its pending deliveries wait until
@@ -23,12 +30,16 @@ connection failure - is a failure.
 
 import json
 import logging
+import socket
+import ssl
 import urllib.error
 import urllib.request
 from datetime import timedelta
 
 from django.conf import settings
 from django.utils import timezone
+
+from apps.core.urlguard import PublicURLError, validate_public_url
 
 from .models import WebhookDelivery
 from .signing import EVENT_HEADER, SIGNATURE_HEADER, signature_headers
@@ -52,6 +63,52 @@ def _retry_delay(attempts: int) -> int | None:
     if attempts - 1 < len(RETRY_DELAYS):
         return RETRY_DELAYS[attempts - 1]
     return None
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: returning None makes urllib raise the 3xx
+    as an HTTPError instead of following it to a new address the
+    SSRF guard never checked."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open(request, timeout):
+    """POST one delivery without following redirects. A module
+    seam so tests substitute a fake receiver here instead of
+    patching urllib globally."""
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    return opener.open(request, timeout=timeout)
+
+
+def _failure_category(exc: Exception) -> str:
+    """A generic, API-safe description of a transport failure.
+    Raw exception text can carry internal addresses and resolver
+    detail, so it is logged server-side and never stored."""
+    if isinstance(exc, PublicURLError):
+        if exc.reason == "unresolvable":
+            return "receiver host could not be resolved"
+        return "receiver URL does not point to a public address"
+    if isinstance(exc, urllib.error.HTTPError):
+        if 300 <= exc.code < 400:
+            return (
+                f"receiver answered HTTP {exc.code} redirect - "
+                "redirects are not followed"
+            )
+        return f"receiver answered HTTP {exc.code}"
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "delivery timed out"
+    if isinstance(reason, ssl.SSLError):
+        return "TLS connection to the receiver failed"
+    if isinstance(reason, socket.gaierror):
+        return "receiver host could not be resolved"
+    if isinstance(exc, urllib.error.URLError):
+        return "connection to the receiver failed"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "delivery timed out"
+    return "delivery failed"
 
 
 def attempt_delivery(delivery: WebhookDelivery) -> bool:
@@ -79,11 +136,16 @@ def attempt_delivery(delivery: WebhookDelivery) -> bool:
     headers["User-Agent"] = "SignSeen-Webhooks/1.0"
     delivery.attempts += 1
     try:
+        # Re-validate at delivery time (#312): DNS may have moved
+        # since registration, and an endpoint registered before
+        # its DNS existed must not deliver to a private address
+        # once it resolves. Strict here - unresolvable fails.
+        validate_public_url(endpoint.url)
         request = urllib.request.Request(
             endpoint.url, data=body, headers=headers, method="POST"
         )
         timeout = _setting("WEBHOOK_DELIVERY_TIMEOUT", 5)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _open(request, timeout=timeout) as response:
             status = response.status
         if 200 <= status < 300:
             _record_success(delivery, status)
@@ -91,12 +153,16 @@ def attempt_delivery(delivery: WebhookDelivery) -> bool:
         _record_failure(delivery, status, f"receiver answered HTTP {status}")
         return False
     except urllib.error.HTTPError as exc:
-        _record_failure(
-            delivery, exc.code, f"receiver answered HTTP {exc.code}"
-        )
+        _record_failure(delivery, exc.code, _failure_category(exc))
         return False
     except Exception as exc:
-        _record_failure(delivery, None, str(exc)[:500])
+        log.warning(
+            "webhook delivery %s to endpoint %s failed: %r",
+            delivery.pk,
+            endpoint.pk,
+            exc,
+        )
+        _record_failure(delivery, None, _failure_category(exc))
         return False
 
 

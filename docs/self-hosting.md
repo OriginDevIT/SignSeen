@@ -151,15 +151,17 @@ the API trusting its `X-Forwarded-Proto`.
 
 Built into the app:
 
-- **URL→PDF intake is SSRF-guarded.** Any URL the server is asked to
-  render must resolve only to public addresses (loopback, private,
-  link-local/metadata, and reserved ranges are refused), subresource
-  fetches are validated the same way, and redirects are refused - the
-  URL you give must be the final one. Residual risk: DNS can change
-  between the check and the fetch (rebinding). For a deployment that
-  allows untrusted senders, add egress firewall rules denying the
-  container network access to private ranges and the cloud metadata
-  address as the outer layer.
+- **URL→PDF intake and webhook delivery are SSRF-guarded.** Any URL
+  the server is asked to render, and any webhook receiver it is
+  asked to POST to, must resolve only to public addresses
+  (loopback, private, link-local/metadata, and reserved ranges are
+  refused), subresource fetches are validated the same way, and
+  redirects are refused - the URL you give must be the final one.
+  Residual risk: DNS can change between the check and the fetch
+  (rebinding). For a deployment that allows untrusted senders, add
+  egress firewall rules denying the container network access to
+  private ranges and the cloud metadata address as the outer
+  layer.
 - **Login is brute-force throttled** per email+IP (default: 10 failures
   per 15 minutes, then HTTP 429 until the window lapses;
   `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_FAILURE_WINDOW_SECONDS`).

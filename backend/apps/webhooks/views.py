@@ -20,6 +20,8 @@ from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core.urlguard import PublicURLError, validate_public_url
+
 from .events import EVENT_TYPES
 from .models import WebhookDelivery, WebhookEndpoint
 
@@ -71,10 +73,12 @@ def _delivery_payload(delivery: WebhookDelivery) -> dict:
 
 def _clean_url(value) -> str | None:
     """A webhook URL, stripped, or None when it is not usable.
-    http/https only; https required except for loopback hosts (local
-    development and tests). Credentials in the URL are rejected -
-    they would store a secret in the subscription itself. Overlong
-    values are rejected rather than truncated."""
+    http/https only; https required except for loopback hosts, and
+    the host must not resolve to a non-public address (loopback
+    passes only under the URL_FETCH_ALLOW_PRIVATE development
+    flag). Credentials in the URL are rejected - they would store
+    a secret in the subscription itself. Overlong values are
+    rejected rather than truncated."""
     if not isinstance(value, str):
         return None
     url = value.strip()
@@ -92,6 +96,17 @@ def _clean_url(value) -> str | None:
     if parsed.username or parsed.password:
         return None
     if parsed.scheme == "http" and hostname.lower() not in LOCAL_HOSTS:
+        return None
+    # SSRF guard (#312): a host that resolves to a non-public
+    # address (private, loopback, link-local/metadata) is refused
+    # at registration. A host that does not resolve yet may
+    # register - delivery re-validates strictly before connecting,
+    # so the endpoint simply never delivers until DNS points at a
+    # public address. Loopback http passes only under the
+    # URL_FETCH_ALLOW_PRIVATE development flag, via the guard.
+    try:
+        validate_public_url(url, allow_unresolvable=True)
+    except PublicURLError:
         return None
     return url
 
@@ -145,7 +160,8 @@ def webhooks(request):
     url = _clean_url(request.data.get("url"))
     if url is None:
         return _error(
-            "url must be an https URL (http is allowed only for localhost)"
+            "url must be an https URL pointing to a public address "
+            "(http is allowed only for localhost in local development)"
         )
     events = _clean_events(request.data.get("events"))
     if events is None:
@@ -196,7 +212,8 @@ def webhook_detail(request, endpoint_id):
         url = _clean_url(request.data.get("url"))
         if url is None:
             return _error(
-                "url must be an https URL (http is allowed only for localhost)"
+                "url must be an https URL pointing to a public address "
+            "(http is allowed only for localhost in local development)"
             )
         endpoint.url = url
         update_fields.append("url")

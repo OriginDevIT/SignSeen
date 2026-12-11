@@ -26,9 +26,17 @@ events:
 
 Rules:
 
-- The URL must be `https`, except `http` to a loopback host
-  (`localhost`, `127.0.0.1`) for local development. URLs carrying
-  credentials (`https://user:pass@...`) are rejected.
+- The URL must be `https` and must point to a public address:
+  hosts resolving to private, loopback, or link-local (cloud
+  metadata) addresses are rejected at registration and refused
+  again at delivery time. `http` to a loopback host (`localhost`,
+  `127.0.0.1`) works only when the deployment sets
+  `URL_FETCH_ALLOW_PRIVATE=1` for local development - never in
+  production. A host that does not resolve yet may register;
+  deliveries fail with a generic error until its DNS points at a
+  public address. URLs carrying credentials
+  (`https://user:pass@...`) are rejected, and receivers must
+  answer directly - redirects are not followed.
 - `events` is a list of event types below. Omit it to subscribe to
   every event; an empty list is rejected.
 - At most 10 active endpoints per account.
@@ -175,7 +183,10 @@ deployment runs on a schedule (e.g. every minute):
 Every attempt is logged: the delivery log (dashboard, or
 `GET /api/auth/webhooks/{endpoint_id}/deliveries/`) shows the
 event, the payload that was sent, the status, the attempt count,
-the next attempt time, and the last failure.
+the next attempt time, and the last failure. The recorded failure
+is a generic category (HTTP status, redirect refused, timeout,
+TLS failure, unresolvable host, connection failure, non-public
+address) - raw transport errors stay in the server log.
 
 An endpoint whose deliveries fail 5 times in a row is
 auto-disabled: it stops receiving new events, and its pending

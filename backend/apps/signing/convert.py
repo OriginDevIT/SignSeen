@@ -7,18 +7,18 @@
 Both paths are verified against real binaries (see tests).
 """
 
-import ipaddress
 import logging
 import os
-import socket
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlparse
 
 from django.conf import settings
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
+
+from apps.core.urlguard import PublicURLError
+from apps.core.urlguard import validate_public_url as _validate_public_url
 
 log = logging.getLogger(__name__)
 
@@ -70,41 +70,16 @@ def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
 
 
 def validate_public_url(url: str) -> None:
-    """SSRF guard for server-side URL fetching (issue #39).
+    """SSRF guard for server-side URL fetching (issue #39, #312).
 
-    The URL must be http(s) and EVERY address its host resolves to must
-    be a public address - loopback, private, link-local (cloud metadata
-    lives there), multicast, reserved, and unspecified addresses are
-    refused. Local development against a local server can opt out with
-    URL_FETCH_ALLOW_PRIVATE=1; never set that in production. Residual
-    risk: DNS answers can change between this check and the fetch
-    (rebinding); the self-hosting guide recommends egress rules as the
-    outer layer.
+    The check itself lives in apps.core.urlguard so webhook
+    delivery shares it; this wrapper keeps the ConversionError
+    contract the intake views already handle.
     """
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ConversionError("url must be an http(s) address")
-    if getattr(settings, "URL_FETCH_ALLOW_PRIVATE", False):
-        return
     try:
-        infos = socket.getaddrinfo(
-            parsed.hostname, None, proto=socket.IPPROTO_TCP
-        )
-    except OSError:
-        raise ConversionError("url host could not be resolved")
-    if not infos:
-        raise ConversionError("url host could not be resolved")
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
-            raise ConversionError("url must point to a public address")
+        _validate_public_url(url)
+    except PublicURLError as exc:
+        raise ConversionError(str(exc)) from exc
 
 
 class _GuardedURLFetcher(URLFetcher):
