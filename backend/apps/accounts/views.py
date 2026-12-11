@@ -26,6 +26,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core.authentication import issue_token
 from apps.core.client_ip import client_ip
 
 from .google_auth import verify_google_id_token
@@ -213,7 +214,7 @@ def signup(request):
     # Unverified until the verification link is used (#309): no
     # document claiming happens at signup.
     _send_verification_email(account)
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return Response(
         {"token": token.key, "account": _account_payload(account)},
         status=status.HTTP_201_CREATED,
@@ -234,7 +235,7 @@ def _login_response(account: Account):
                 "challenge_token": issue_challenge(account.id),
             }
         )
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return Response({"token": token.key, "account": _account_payload(account)})
 
 
@@ -336,7 +337,7 @@ def login_two_step(request):
         return _error("invalid verification code", 401)
     invalidate_challenge(request.data.get("challenge_token") or "")
     _claim_documents(account)
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return Response({"token": token.key, "account": _account_payload(account)})
 
 

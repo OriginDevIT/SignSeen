@@ -100,6 +100,12 @@ PASSWORD_RESET_RATE_WINDOW_SECONDS = _env_int(
 )
 SIGNUP_MAX_PER_IP_EMAIL = _env_int("SIGNUP_MAX_PER_IP_EMAIL", 10)
 SIGNUP_RATE_WINDOW_SECONDS = _env_int("SIGNUP_RATE_WINDOW_SECONDS", 3600)
+# Session token maximum age (#337): absolute from creation, 30 days
+# by default. An expired token answers 401 and is deleted; signing
+# in again mints a fresh one.
+AUTH_TOKEN_MAX_AGE_SECONDS = _env_int(
+    "AUTH_TOKEN_MAX_AGE_SECONDS", 30 * 24 * 3600
+)
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
@@ -213,7 +219,7 @@ AUTH_USER_MODEL = "accounts.Account"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
+        "apps.core.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
 }

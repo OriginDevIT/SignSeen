@@ -291,11 +291,28 @@ async function req<T>(
   if (!res.ok) {
     const { error, detail } = body as { error?: string; detail?: string };
     const message = error || detail || `Request failed (${res.status})`;
-    // The server no longer knows this token (logout elsewhere,
-    // password reset, database reset): drop it so later requests
-    // don't keep failing the same way.
-    if (res.status === 401 && /invalid token/i.test(message)) {
+    // The stored token no longer authenticates (expired, logout
+    // elsewhere, password reset, database reset): drop it and route
+    // to sign-in instead of leaving a dead token in place (#337).
+    // Only authentication-failure 401 answers count - a 401 from a
+    // credential check inside the account (a wrong two-step code)
+    // must not sign the account out. Requests that never attached
+    // the sender token (public and signer endpoints) are untouched.
+    if (
+      res.status === 401 &&
+      token &&
+      /invalid token|token expired|credentials were not provided/i.test(
+        message
+      )
+    ) {
       setAuthToken(null);
+      if (
+        typeof window !== "undefined" &&
+        window.location &&
+        window.location.pathname !== "/login"
+      ) {
+        window.location.assign("/login");
+      }
     }
     throw new ApiError(message, res.status);
   }
