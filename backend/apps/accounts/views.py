@@ -28,6 +28,7 @@ from rest_framework.response import Response
 
 from apps.core.authentication import issue_token
 from apps.core.client_ip import client_ip
+from apps.core.security_log import log_security_event
 
 from .google_auth import verify_google_id_token
 from .models import Account, ApiKey, RecoveryCode
@@ -214,6 +215,7 @@ def signup(request):
     # Unverified until the verification link is used (#309): no
     # document claiming happens at signup.
     _send_verification_email(account)
+    log_security_event("account.signup", account.id, request)
     token = issue_token(account)
     return Response(
         {"token": token.key, "account": _account_payload(account)},
@@ -267,6 +269,7 @@ def login(request):
         failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS
         or email_failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL
     ):
+        log_security_event("auth.login_lockout", request=request)
         return _error("too many failed login attempts - try again later", 429)
     password = request.data.get("password") or ""
     account = authenticate(request, username=email, password=password)
@@ -279,6 +282,12 @@ def login(request):
             email_fail_key, email_failures + 1,
             timeout=settings.LOGIN_FAILURE_WINDOW_SECONDS,
         )
+        known = (
+            Account.objects.filter(email=email)
+            .values_list("id", flat=True)
+            .first()
+        )
+        log_security_event("auth.login_failed", known, request)
         # Same message for unknown email vs wrong password (no enumeration).
         return _error("invalid email or password", 401)
     cache.delete(fail_key)
@@ -521,9 +530,11 @@ def me(request):
                 f"could not cancel the subscription: {stripe_error}",
                 status.HTTP_502_BAD_GATEWAY,
             )
+        account_id = request.user.id
         with transaction.atomic():
             _delete_owned_documents(request.user)
             request.user.delete()
+        log_security_event("account.deleted", account_id, request)
         return Response(status=status.HTTP_204_NO_CONTENT)
     if request.method == "PATCH":
         # Self-service settings: signing alerts opt-out/in, and the
@@ -643,6 +654,7 @@ def two_step_confirm(request):
                 "totp_pending_secret",
             ]
         )
+    log_security_event("auth.two_step_enabled", account.id, request)
     return Response({"recovery_codes": codes})
 
 
@@ -676,6 +688,7 @@ def two_step_disable(request):
                 "totp_pending_secret",
             ]
         )
+    log_security_event("auth.two_step_disabled", account.id, request)
     return Response({"status": "two-step authentication disabled"})
 
 
@@ -760,6 +773,9 @@ def api_keys(request):
             409,
         )
     key, raw_key = ApiKey.generate(request.user, name)
+    log_security_event(
+        "api_key.created", request.user.id, request, api_key_id=str(key.id)
+    )
     return Response(
         _api_key_payload(key, raw_key), status=status.HTTP_201_CREATED
     )
@@ -775,6 +791,9 @@ def api_key_revoke(request, key_id):
         return _error("API key is already revoked", 409)
     key.revoked_at = timezone.now()
     key.save(update_fields=["revoked_at"])
+    log_security_event(
+        "api_key.revoked", request.user.id, request, api_key_id=str(key.id)
+    )
     return Response(_api_key_payload(key))
 
 
@@ -794,6 +813,13 @@ def api_key_rotate(request, key_id):
         key.revoked_at = timezone.now()
         key.save(update_fields=["revoked_at"])
         new_key, raw_key = ApiKey.generate(request.user, key.name)
+    log_security_event(
+        "api_key.rotated",
+        request.user.id,
+        request,
+        api_key_id=str(new_key.id),
+        replaced_api_key_id=str(key.id),
+    )
     return Response(_api_key_payload(new_key, raw_key), status=201)
 
 
@@ -827,6 +853,9 @@ def password_reset(request):
     token = _token_generator.make_token(account)
     reset_url = (
         f"{settings.FRONTEND_URL}/reset-password?uid={uid}&token={token}"
+    )
+    log_security_event(
+        "auth.password_reset_requested", account.id, request
     )
     send_mail(
         "Reset your SignSeen password",
@@ -863,6 +892,9 @@ def password_reset_confirm(request):
     # Invalidate existing API tokens on password change.
     Token.objects.filter(user=account).delete()
     _claim_documents(account)
+    log_security_event(
+        "auth.password_reset_confirmed", account.id, request
+    )
     return Response({"status": "password updated"})
 
 

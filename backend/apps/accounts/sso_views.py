@@ -26,6 +26,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.core.authentication import issue_token
+from apps.core.security_log import log_security_event
 
 from .models import Account, SsoIdentity, SsoProvider
 from .sso import (
@@ -235,6 +236,11 @@ def _resolve_account(provider, identity):
         SsoIdentity.objects.create(
             account=account, provider=provider, subject=identity["subject"]
         )
+        log_security_event(
+            "auth.sso_linked",
+            account.id,
+            provider_id=str(provider.id),
+        )
         _adopt_verified_identity(account)
         return account
     name = _clean_name(identity.get("name")) or ""
@@ -245,5 +251,8 @@ def _resolve_account(provider, identity):
     )
     SsoIdentity.objects.create(
         account=account, provider=provider, subject=identity["subject"]
+    )
+    log_security_event(
+        "auth.sso_linked", account.id, provider_id=str(provider.id)
     )
     return account
