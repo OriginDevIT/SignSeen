@@ -213,13 +213,20 @@ delivery history are untouched by rotation.
   afterwards to recover.
 - Delivery settings are env-overridable: `WEBHOOK_DELIVERY_TIMEOUT`
   (seconds, default 5), `WEBHOOK_MAX_CONSECUTIVE_FAILURES`
-  (default 5), `WEBHOOK_MAX_ATTEMPTS` (default 6).
-- The first delivery attempt runs synchronously when the event
-  happens, so a healthy receiver learns about an event immediately;
-  a slow or dead receiver costs at most the delivery timeout and
-  never fails the signing ceremony that emitted the event.
-- The retry schedule is the deployment's job: without a cron entry
-  for `process_webhook_retries`, failed deliveries stay pending.
+  (default 5), `WEBHOOK_MAX_ATTEMPTS` (default 6),
+  `WEBHOOK_DELIVERY_ASYNC` (default on).
+- The first delivery attempt runs off-request in a daemon thread
+  when the event happens, so a healthy receiver learns about an
+  event immediately and a slow or dead receiver never stalls the
+  signing ceremony that emitted it. Threads are per-process and
+  best-effort: if the process exits before an attempt runs, the
+  delivery stays pending and due, and the retry command picks it
+  up. `WEBHOOK_DELIVERY_ASYNC=0` restores synchronous first
+  attempts.
+- The retry schedule is the deployment's job, and it is also the
+  durability backstop for first attempts: without a cron entry
+  for `process_webhook_retries` (every minute), failed or
+  never-attempted deliveries stay pending.
 
 The management endpoints are documented in
 [docs/openapi.yaml](openapi.yaml) under the Webhooks tag.
