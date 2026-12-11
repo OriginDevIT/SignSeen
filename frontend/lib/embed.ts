@@ -11,9 +11,10 @@
  *
  * Hosts verify `event.origin` against the SignSeen origin before
  * trusting a message, and pass their own origin as the embed URL's
- * `parent` parameter so events are addressed to them alone.
- * Without `parent`, events go to `*` - safe for the payloads here
- * (no token, no links), but origin-scoped delivery is recommended.
+ * `parent` parameter so events are addressed to them alone. The
+ * `parent` value must be an https origin (http only for localhost
+ * development), and events are never posted to `*`: without a valid
+ * parent origin, no event is delivered.
  */
 
 export const EMBED_EVENT_PREFIX = "signseen:";
@@ -34,29 +35,33 @@ export type EmbedEventType = EmbedEvent["type"];
 
 /** Build the URL a host page embeds for one signer's session.
  * `parentOrigin` (e.g. `https://app.example.com`) scopes event
- * delivery to that origin; omit it and events go to `*`. */
+ * delivery to that origin. An invalid parent origin (anything but a
+ * bare https origin, or http localhost for development) is omitted,
+ * and no events are delivered without a valid one. */
 export function buildEmbedUrl(
   baseUrl: string,
   token: string,
   parentOrigin?: string
 ): string {
   const url = `${baseUrl.replace(/\/$/, "")}/embed/s/${encodeURIComponent(token)}`;
-  if (parentOrigin) {
-    return `${url}?parent=${encodeURIComponent(parentOrigin)}`;
+  if (isValidParentOrigin(parentOrigin)) {
+    return `${url}?parent=${encodeURIComponent(parentOrigin as string)}`;
   }
   return url;
 }
 
-/** True when `value` parses as a bare http(s) origin - scheme and
- * host only, no credentials, path, query, or fragment. */
+const LOCALHOST_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** True when `value` is a bare https origin - scheme and host only,
+ * no credentials, path, query, or fragment. Plain http is accepted
+ * only for localhost development origins. */
 export function isValidParentOrigin(value: string | null | undefined): boolean {
   if (!value) return false;
   try {
     const url = new URL(value);
-    return (
-      (url.protocol === "https:" || url.protocol === "http:") &&
-      url.origin === value
-    );
+    if (url.origin !== value) return false;
+    if (url.protocol === "https:") return true;
+    return url.protocol === "http:" && LOCALHOST_HOSTS.has(url.hostname);
   } catch {
     return false;
   }
@@ -64,7 +69,7 @@ export function isValidParentOrigin(value: string | null | undefined): boolean {
 
 /** The host origin the embed page should address events to: the
  * `parent` query parameter when it is a valid origin, else null
- * (delivery falls back to `*`). Guarded for SSR, where there is no
+ * (no event is delivered). Guarded for SSR, where there is no
  * location to read. */
 export function getEmbedParentOrigin(): string | null {
   if (typeof window === "undefined") return null;
@@ -110,15 +115,18 @@ export function parseEmbedMessage(data: unknown): EmbedEvent | null {
   }
 }
 
-/** Post one embed event to the parent window. No-op on the server
- * and when not framed. Returns false when nothing was posted. */
+/** Post one embed event to the parent window, addressed to a
+ * validated parent origin only - never `*`, never an unvalidated
+ * value. No-op on the server and when not framed. Returns false
+ * when nothing was posted. */
 export function postEmbedEvent(
   event: EmbedEvent,
-  targetOrigin: string
+  targetOrigin: string | null | undefined
 ): boolean {
   if (typeof window === "undefined") return false;
+  if (!isValidParentOrigin(targetOrigin)) return false;
   try {
-    window.parent.postMessage(event, targetOrigin);
+    window.parent.postMessage(event, targetOrigin as string);
     return true;
   } catch {
     return false;

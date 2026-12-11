@@ -109,9 +109,11 @@ the iframe share one origin to trust.
 ## Events
 
 Every event is posted with `window.parent.postMessage` to the
-`parent` query parameter when it is a valid origin, else to `*`.
-Hosts must check `event.origin` against the SignSeen origin before
-trusting a message - the loader does this for you.
+`parent` query parameter, which must be a bare https origin (http
+is accepted only for localhost development). Without a valid
+`parent` origin, no event is delivered - events are never posted
+to `*`. Hosts must check `event.origin` against the SignSeen
+origin before trusting a message - the loader does this for you.
 
 | Event | Payload | When it fires |
 | --- | --- | --- |
@@ -158,9 +160,10 @@ signer status), or webhooks - not the embed events.
   for every session except the sender-as-signer session, and never
   returns another session's data, so a host embedding one signer
   cannot learn another signer's link or token from the embed.
-- Events are addressed to the `parent` origin when given; without
-  it they go to `*`. The payloads are safe for `*` (no token, no
-  link), but pass `parent` and check `event.origin` on receipt.
+- Events are addressed to the `parent` origin only, and `parent`
+  must be an https origin (http localhost for development).
+  Without a valid `parent`, no event is delivered. Check
+  `event.origin` on receipt.
 - The frame makes the same token-scoped API calls as the full
   signing page and nothing else. It never asks the host for
   credentials, and the host must never put its own API key or

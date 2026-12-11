@@ -18,15 +18,32 @@ describe("Vercel deploy (#274)", () => {
     expect(config.framework).toBe("nextjs");
   });
 
-  it("vercel.json sets no framing ban (embedded signing needs iframes)", () => {
+  it("vercel.json denies framing except on the embed route", () => {
     const raw = readFileSync(join(FRONTEND_DIR, "vercel.json"), "utf8");
     const config = JSON.parse(raw);
-    const headers = (config.headers ?? []).flatMap(
-      (entry: { headers?: { key: string }[] }) => entry.headers ?? [],
+    const entries = config.headers ?? [];
+    const framing = entries.filter(
+      (entry: { source: string }) => !entry.source.startsWith("/embed"),
     );
-    const keys = headers.map((h: { key: string }) => h.key.toLowerCase());
-    expect(keys).not.toContain("x-frame-options");
-    expect(keys).not.toContain("content-security-policy");
+    const embed = entries.filter((entry: { source: string }) =>
+      entry.source.startsWith("/embed"),
+    );
+    expect(framing.length).toBeGreaterThan(0);
+    expect(embed.length).toBeGreaterThan(0);
+    // Embedded signing needs iframes: the embed entries carry no
+    // framing ban, every other entry denies framing.
+    for (const entry of embed) {
+      const keys = entry.headers.map((h: { key: string }) =>
+        h.key.toLowerCase(),
+      );
+      expect(keys).not.toContain("x-frame-options");
+    }
+    for (const entry of framing) {
+      const deny = entry.headers.find(
+        (h: { key: string }) => h.key.toLowerCase() === "x-frame-options",
+      );
+      expect(deny?.value).toBe("DENY");
+    }
   });
 
   it("README deploy button points at this repo with frontend as root", () => {

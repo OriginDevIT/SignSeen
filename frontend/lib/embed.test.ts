@@ -33,12 +33,29 @@ describe("buildEmbedUrl", () => {
       "https://getsignseen.com/embed/s/tok%2F1?parent=https%3A%2F%2Fapp.example.com"
     );
   });
+  it("omits an invalid parent origin instead of addressing events to it", () => {
+    expect(
+      buildEmbedUrl("https://getsignseen.com", "tok-1", "http://app.example.com")
+    ).toBe("https://getsignseen.com/embed/s/tok-1");
+    expect(buildEmbedUrl("https://getsignseen.com", "tok-1", "*")).toBe(
+      "https://getsignseen.com/embed/s/tok-1"
+    );
+  });
 });
 
 describe("isValidParentOrigin", () => {
-  it("accepts bare https and http origins", () => {
+  it("accepts bare https origins and http localhost origins", () => {
     expect(isValidParentOrigin("https://app.example.com")).toBe(true);
+    expect(isValidParentOrigin("https://app.example.com:8443")).toBe(true);
     expect(isValidParentOrigin("http://localhost:3000")).toBe(true);
+    expect(isValidParentOrigin("http://127.0.0.1:3000")).toBe(true);
+  });
+
+  it("rejects http origins that are not localhost", () => {
+    expect(isValidParentOrigin("http://app.example.com")).toBe(false);
+    expect(isValidParentOrigin("http://app.example.com:8080")).toBe(false);
+    expect(isValidParentOrigin("http://192.168.1.10:3000")).toBe(false);
+    expect(isValidParentOrigin("*")).toBe(false);
   });
 
   it("rejects origins with a path, query, credentials, or bad scheme", () => {
@@ -49,6 +66,7 @@ describe("isValidParentOrigin", () => {
     expect(isValidParentOrigin("not a url")).toBe(false);
     expect(isValidParentOrigin(null)).toBe(false);
     expect(isValidParentOrigin(undefined)).toBe(false);
+    expect(isValidParentOrigin("")).toBe(false);
   });
 });
 
@@ -69,6 +87,12 @@ describe("getEmbedParentOrigin", () => {
       {},
       "",
       "/embed/s/tok-1?parent=https://app.example.com/path"
+    );
+    expect(getEmbedParentOrigin()).toBeNull();
+    window.history.replaceState(
+      {},
+      "",
+      "/embed/s/tok-1?parent=http://app.example.com"
     );
     expect(getEmbedParentOrigin()).toBeNull();
   });
@@ -126,6 +150,23 @@ describe("postEmbedEvent", () => {
       { type: "signseen:ready" },
       "https://app.example.com"
     );
+    spy.mockRestore();
+  });
+
+  it("posts nothing without a valid parent origin, never to *", () => {
+    const spy = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+    const event = {
+      type: "signseen:signed",
+      document_final: true,
+      audit_seal: "abc",
+      chain_valid: true,
+    } as const;
+    expect(postEmbedEvent(event, "*")).toBe(false);
+    expect(postEmbedEvent(event, null)).toBe(false);
+    expect(postEmbedEvent(event, undefined)).toBe(false);
+    expect(postEmbedEvent(event, "http://app.example.com")).toBe(false);
+    expect(postEmbedEvent(event, "not a url")).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 });
