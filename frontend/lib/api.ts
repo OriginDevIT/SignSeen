@@ -48,8 +48,12 @@ export interface DocumentInfo {
   title: string;
   status: string;
   sender_email: string;
-  /** Original uploaded file, for downloading an unsigned document. */
+  /** Signed, expiring download link for the original upload
+   * (#308). Null unless the caller holds file access (owner,
+   * draft-token holder, signer session, signed archive). */
   original_file: string | null;
+  /** Signed, expiring download link for the sealed PDF (#308),
+   * under the same access rule as original_file. */
   signed_file: string | null;
   signing_mode: "sequential" | "parallel";
   /** Sender option (#73): every signer must attach a witness photo. */
@@ -216,13 +220,19 @@ interface ReqOptions {
   auth?: boolean;
   /** Anonymous draft credential (#89): sent as X-Draft-Token. */
   draftToken?: string;
+  /** Signer session credential (#308): sent as X-Session-Token so
+   * the ceremony completion view can fetch its signed download
+   * link after a cross-device submit. */
+  sessionToken?: string;
 }
 
 const DRAFT_TOKEN_KEY_PREFIX = "signseen_draft_token:";
 
 /** Anonymous sender's draft credential (#89), kept in sessionStorage
  * keyed by draft id: it authorizes field edits, PATCH, discard and
- * send on that draft only, and it dies with the tab. */
+ * send on that draft, and after send it carries the sender's
+ * tracking-page access (reminders, signed download, #308). It dies
+ * with the tab. */
 export function getDraftToken(docId: string): string | null {
   if (typeof window === "undefined") return null;
   return window.sessionStorage.getItem(`${DRAFT_TOKEN_KEY_PREFIX}${docId}`);
@@ -279,6 +289,9 @@ async function req<T>(
   }
   if (options?.draftToken) {
     headers.set("X-Draft-Token", options.draftToken);
+  }
+  if (options?.sessionToken) {
+    headers.set("X-Session-Token", options.sessionToken);
   }
   // A string body without an explicit Content-Type makes fetch send
   // text/plain, which the API rejects with 415 (#51) - JSON is the
@@ -645,7 +658,8 @@ export function sessionFieldImageUrl(token: string, fieldId: string): string {
   return `${API_BASE}/api/sessions/${token}/fields/${fieldId}/image/`;
 }
 
-/** Absolute URL for a media path returned by the API (e.g. signed_file). */
+/** Absolute URL for a file path returned by the API (a signed
+ * download link or the public brand-logo path, #308). */
 export function mediaUrl(path: string | null): string | null {
   if (!path) return null;
   return path.startsWith("http") ? path : `${API_BASE}${path}`;
@@ -998,13 +1012,17 @@ export function myDashboard(): Promise<DashboardData> {
  * returns the owner-only signing_url to the document's owner and
  * the public fields to everyone else (anonymous or stale-token
  * requests included). A draft token opens the draft detail (and its
- * draft_token) to the anonymous sender who holds it. */
+ * draft_token) to the anonymous sender who holds it, and keeps
+ * file-download access after send (#308). A signer session token
+ * likewise carries file access for the ceremony completion view. */
 export function getDocument(
   docId: string,
-  draftToken?: string | null
+  draftToken?: string | null,
+  sessionToken?: string | null
 ): Promise<DocumentInfo> {
   return req<DocumentInfo>(`/api/documents/${docId}/`, undefined, {
     draftToken: draftToken ?? undefined,
+    sessionToken: sessionToken ?? undefined,
   });
 }
 

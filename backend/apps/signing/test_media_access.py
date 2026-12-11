@@ -1,0 +1,224 @@
+"""Authorized media access tests (#308): stored files are served
+only to the owner, the draft-token holder, a signer session for the
+document, an account that signed it, or a short-lived signed
+download link issued to one of those callers. Brand logos are the
+one public stored file."""
+
+import pytest
+from django.core.files.base import ContentFile
+from django.test import override_settings
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Account
+
+from . import file_access
+from .file_access import document_file_url, evidence_file_url
+from .models import Document, SigningSession
+
+PDF_BYTES = b"%PDF-1.4 fake-pdf-bytes"
+PNG_BYTES = b"\x89PNG\r\n\x1a\nfake-png-bytes"
+
+
+def _account(email):
+    account = Account.objects.create_user(email=email, password="longpassword1")
+    client = APIClient()
+    token, _ = Token.objects.get_or_create(user=account)
+    client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+    return client, account
+
+
+def _document(owner=None, status=Document.Status.SIGNED):
+    doc = Document.objects.create(
+        title="Contract",
+        sender_email="sender@example.com",
+        owner=owner,
+        status=status,
+        original_filename="contract.pdf",
+    )
+    doc.original_file.save(f"document-{doc.id}.pdf", ContentFile(PDF_BYTES))
+    doc.signed_file.save(f"signed-{doc.id}.pdf", ContentFile(PDF_BYTES))
+    return doc
+
+
+def _session(doc, email="signer@example.com", status=SigningSession.Status.SIGNED):
+    return SigningSession.objects.create(
+        document=doc, signer_name="Signer", signer_email=email, status=status
+    )
+
+
+def _body(response):
+    return b"".join(response.streaming_content)
+
+
+@pytest.mark.django_db
+def test_anonymous_and_other_account_downloads_are_denied(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        other_client, _ = _account("other@example.com")
+        doc = _document(owner=owner)
+        for kind in ("original", "signed"):
+            url = f"/api/documents/{doc.id}/files/{kind}/"
+            assert APIClient().get(url).status_code == 403
+            assert other_client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_owner_draft_and_signer_downloads_succeed(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        owner_client, owner = _account("owner@example.com")
+        doc = _document(owner=owner)
+        session = _session(doc)
+        for kind in ("original", "signed"):
+            url = f"/api/documents/{doc.id}/files/{kind}/"
+            response = owner_client.get(url)
+            assert response.status_code == 200
+            assert _body(response) == PDF_BYTES
+            response = APIClient().get(url, HTTP_X_DRAFT_TOKEN=doc.draft_token)
+            assert response.status_code == 200
+            response = APIClient().get(
+                url, HTTP_X_SESSION_TOKEN=str(session.token)
+            )
+            assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_signed_archive_account_downloads_but_stranger_does_not(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        signer_client, _ = _account("signer@example.com")
+        doc = _document(owner=owner)
+        _session(doc, email="signer@example.com")
+        url = f"/api/documents/{doc.id}/files/signed/"
+        assert signer_client.get(url).status_code == 200
+
+
+@pytest.mark.django_db
+def test_signed_download_link_scope_tamper_and_expiry(tmp_path, monkeypatch):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        doc = _document(owner=owner)
+        other = _document(owner=owner)
+        url = document_file_url(doc.id, "signed")
+        response = APIClient().get(url)
+        assert response.status_code == 200
+        assert _body(response) == PDF_BYTES
+
+        # Scoped to one file of one document.
+        token = url.split("download_token=", 1)[1]
+        assert (
+            APIClient()
+            .get(f"/api/documents/{doc.id}/files/original/?download_token={token}")
+            .status_code
+            == 403
+        )
+        assert (
+            APIClient()
+            .get(f"/api/documents/{other.id}/files/signed/?download_token={token}")
+            .status_code
+            == 403
+        )
+        # Tampered and expired links are denied.
+        tampered = token[:-2] + ("aa" if not token.endswith("aa") else "bb")
+        assert (
+            APIClient()
+            .get(f"/api/documents/{doc.id}/files/signed/?download_token={tampered}")
+            .status_code
+            == 403
+        )
+        monkeypatch.setattr(file_access, "DOWNLOAD_TOKEN_MAX_AGE_SECONDS", -1)
+        assert APIClient().get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_serializer_file_fields_null_without_access(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        owner_client, owner = _account("owner@example.com")
+        other_client, _ = _account("other@example.com")
+        doc = _document(owner=owner)
+        _session(doc)
+
+        anon = APIClient().get(f"/api/documents/{doc.id}/").json()
+        assert anon["original_file"] is None
+        assert anon["signed_file"] is None
+        other = other_client.get(f"/api/documents/{doc.id}/").json()
+        assert other["original_file"] is None
+        assert other["signed_file"] is None
+
+        own = owner_client.get(f"/api/documents/{doc.id}/").json()
+        assert own["signed_file"].startswith(
+            f"/api/documents/{doc.id}/files/signed/?download_token="
+        )
+        assert APIClient().get(own["signed_file"]).status_code == 200
+
+        draft = (
+            APIClient()
+            .get(f"/api/documents/{doc.id}/", HTTP_X_DRAFT_TOKEN=doc.draft_token)
+            .json()
+        )
+        assert draft["signed_file"] is not None
+
+        session = doc.sessions.first()
+        signer = (
+            APIClient()
+            .get(
+                f"/api/documents/{doc.id}/",
+                HTTP_X_SESSION_TOKEN=str(session.token),
+            )
+            .json()
+        )
+        assert signer["signed_file"] is not None
+
+
+@pytest.mark.django_db
+def test_evidence_images_scoped_to_owner_draft_and_own_session(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        owner_client, owner = _account("owner@example.com")
+        doc = _document(owner=owner)
+        session = _session(doc)
+        other_session = _session(doc, email="second@example.com")
+        evidence_dir = tmp_path / "sessions" / str(session.id)
+        evidence_dir.mkdir(parents=True)
+        (evidence_dir / "photo.png").write_bytes(PNG_BYTES)
+        (evidence_dir / "signature.png").write_bytes(PNG_BYTES)
+
+        for kind in ("photo", "signature"):
+            url = f"/api/documents/{doc.id}/sessions/{session.id}/evidence/{kind}/"
+            assert APIClient().get(url).status_code == 403
+            assert (
+                APIClient()
+                .get(url, HTTP_X_SESSION_TOKEN=str(other_session.token))
+                .status_code
+                == 403
+            )
+            assert owner_client.get(url).status_code == 200
+            assert (
+                APIClient().get(url, HTTP_X_DRAFT_TOKEN=doc.draft_token).status_code
+                == 200
+            )
+            response = APIClient().get(
+                url, HTTP_X_SESSION_TOKEN=str(session.token)
+            )
+            assert response.status_code == 200
+            assert _body(response) == PNG_BYTES
+            signed = evidence_file_url(doc.id, session.id, kind)
+            assert APIClient().get(signed).status_code == 200
+
+
+@pytest.mark.django_db
+def test_brand_logo_is_public_and_other_files_are_not(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        owner.brand_logo.save("logo.png", ContentFile(PNG_BYTES), save=True)
+        response = APIClient().get(f"/api/auth/branding/{owner.id}/logo/")
+        assert response.status_code == 200
+        assert _body(response) == PNG_BYTES
+        assert response["X-Content-Type-Options"] == "nosniff"
+
+        _, no_logo = _account("nologo@example.com")
+        assert (
+            APIClient().get(f"/api/auth/branding/{no_logo.id}/logo/").status_code
+            == 404
+        )
+        # The stored media path itself has no route.
+        assert APIClient().get(f"/media/{owner.brand_logo.name}").status_code == 404

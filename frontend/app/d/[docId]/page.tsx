@@ -61,7 +61,9 @@ export default function TrackDocumentPage({
   const [remindersError, setRemindersError] = useState("");
 
   useEffect(() => {
-    getDocument(docId)
+    // Present the stored draft token (#308): the anonymous sender
+    // keeps signed download access on the tracking page.
+    getDocument(docId, getDraftToken(docId))
       .then(setDoc)
       .catch((err) => setError(err instanceof Error ? err.message : "Not found"));
     getDocumentReminders(docId, getDraftToken(docId))

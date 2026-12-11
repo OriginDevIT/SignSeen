@@ -15,6 +15,8 @@ from django.core.mail import send_mail
 from django.core.cache import cache
 from django.conf import settings
 from django.db import transaction
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
@@ -25,6 +27,8 @@ from rest_framework.decorators import api_view, authentication_classes, parser_c
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+
+from apps.signing.file_access import brand_logo_url as _brand_logo_url
 
 from .google_auth import verify_google_id_token
 from .models import Account, ApiKey, RecoveryCode
@@ -308,8 +312,40 @@ def _branding_payload(account: Account) -> dict:
     return {
         "brand_name": account.brand_name,
         "brand_color": account.brand_color,
-        "brand_logo": account.brand_logo.url if account.brand_logo else None,
+        "brand_logo": _brand_logo_url(account),
     }
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@authentication_classes([])
+def brand_logo(request, account_id):
+    """The account's brand logo, public by design (#308): signers
+    see it in the ceremony without an account. Only the logo file
+    is served - no other stored file has a public route."""
+    account = get_object_or_404(Account, pk=account_id)
+    if not account.brand_logo:
+        return Response({"detail": "no brand logo"}, status=404)
+    try:
+        handle = account.brand_logo.open("rb")
+    except (FileNotFoundError, OSError):
+        return Response({"detail": "no brand logo"}, status=404)
+    content_type = "image/png"
+    name = account.brand_logo.name.lower()
+    if name.endswith((".jpg", ".jpeg")):
+        content_type = "image/jpeg"
+    elif name.endswith(".gif"):
+        content_type = "image/gif"
+    elif name.endswith(".webp"):
+        content_type = "image/webp"
+    elif name.endswith(".svg"):
+        content_type = "image/svg+xml"
+    response = FileResponse(handle, content_type=content_type)
+    # An uploaded SVG must never script in this origin when opened
+    # directly; as an <img> source it renders the same either way.
+    response["Content-Security-Policy"] = "sandbox"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @api_view(["GET", "PATCH"])

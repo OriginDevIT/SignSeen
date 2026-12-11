@@ -70,7 +70,7 @@ function doc(overrides: Record<string, unknown>) {
     title: "Contract",
     status: "pending",
     sender_email: "owner@example.com",
-    original_file: "/media/originals/contract.pdf",
+    original_file: "/api/documents/doc-1/files/original/?download_token=tok",
     signed_file: null,
     signing_mode: "parallel" as const,
     photo_required: false,
@@ -95,7 +95,7 @@ const SIGNED = doc({
   id: "doc-signed",
   title: "Signed contract",
   status: "signed",
-  signed_file: "/media/signed/signed.pdf",
+  signed_file: "/api/documents/doc-2/files/signed/?download_token=tok",
 });
 const EXPIRED = doc({
   id: "doc-expired",
@@ -195,12 +195,12 @@ describe("DashboardPage row actions (#104)", () => {
 
     const pendingDownload = await screen.findByRole("link", { name: "Download" });
     expect(pendingDownload.getAttribute("href")).toContain(
-      "/media/originals/contract.pdf"
+      "/api/documents/doc-1/files/original/?download_token=tok"
     );
 
     fireEvent.click(screen.getByRole("tab", { name: "Complete (1)" }));
     const signedDownload = screen.getByRole("link", { name: "Download" });
-    expect(signedDownload.getAttribute("href")).toContain("/media/signed/signed.pdf");
+    expect(signedDownload.getAttribute("href")).toContain("/api/documents/doc-2/files/signed/?download_token=tok");
     expect(signedDownload.getAttribute("download")).toContain("signed");
   });
 

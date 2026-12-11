@@ -1,4 +1,4 @@
-# Staging overlay: HTTPS via Caddy, production-ish env, shared media volume.
+# Staging overlay: HTTPS via Caddy, production-ish env, media volume.
 #
 # Usage (on the staging VM):
 #   docker compose -f docker-compose.yml -f docker-compose.staging.yml \
@@ -74,7 +74,6 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - media:/srv/media:ro
       - caddy_data:/data
       - caddy_config:/config
     environment:

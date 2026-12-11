@@ -108,7 +108,11 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
 
   const sessionRes = await api.get(`/api/sessions/${token}/`);
   const session = await sessionRes.json();
-  const docRes = await api.get(`/api/documents/${session.document}/`);
+  // File links are issued only to credential holders (#308): present
+  // the signer session token.
+  const docRes = await api.get(`/api/documents/${session.document}/`, {
+    headers: { "X-Session-Token": token },
+  });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
   expect(doc.status).toBe("signed");

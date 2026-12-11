@@ -32,7 +32,11 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
 
   const docId = await documentIdForToken(token);
   const api = await request.newContext({ baseURL: API_URL });
-  const docRes = await api.get(`/api/documents/${docId}/`);
+  // File links are issued only to credential holders (#308): present
+  // the signer session token.
+  const docRes = await api.get(`/api/documents/${docId}/`, {
+    headers: { "X-Session-Token": token },
+  });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
   expect(doc.status).toBe("signed");

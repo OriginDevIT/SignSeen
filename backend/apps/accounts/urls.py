@@ -35,6 +35,11 @@ urlpatterns = [
     path("logout/", views.logout, name="account-logout"),
     path("me/", views.me, name="account-me"),
     path("branding/", views.branding, name="account-branding"),
+    path(
+        "branding/<uuid:account_id>/logo/",
+        views.brand_logo,
+        name="account-brand-logo",
+    ),
     path("api-keys/", views.api_keys, name="account-api-keys"),
     path(
         "api-keys/<uuid:key_id>/revoke/",
