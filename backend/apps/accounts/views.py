@@ -28,6 +28,9 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from apps.core.authentication import issue_token
+from apps.core.client_ip import client_ip
+from apps.core.security_log import log_security_event
 from apps.signing.file_access import brand_logo_url as _brand_logo_url
 
 from .google_auth import verify_google_id_token
@@ -128,6 +131,18 @@ def _error(message, code=status.HTTP_400_BAD_REQUEST):
     return Response({"error": message}, status=code)
 
 
+def _rate_limit_hit(key: str, maximum: int, window: int) -> bool:
+    """Count one attempt against a fixed-window cap (#331). True
+    when the cap is already used up (the attempt is refused and
+    counts nothing further); otherwise the attempt is counted and
+    False is returned."""
+    count = cache.get(key, 0)
+    if count >= maximum:
+        return True
+    cache.set(key, count + 1, timeout=window)
+    return False
+
+
 def _has_control_chars(value: str) -> bool:
     """Newlines and other control characters, which must never reach
     a stored brand name (they can inject extra lines into the
@@ -176,6 +191,15 @@ def signup(request):
         if cleaned is None:
             return _error("name must be at most 120 characters")
         name = cleaned
+    # Signup flooding guard (#331): attempts per client address
+    # plus email. The duplicate-account 409 below is unchanged for
+    # attempts inside the cap.
+    if _rate_limit_hit(
+        f"signup:{client_ip(request)}:{email}",
+        settings.SIGNUP_MAX_PER_IP_EMAIL,
+        settings.SIGNUP_RATE_WINDOW_SECONDS,
+    ):
+        return _error("too many signup attempts - try again later", 429)
     # SSO enforcement (#309): a domain whose organisation requires
     # SSO sign-in gets no password account at all - creating one
     # would leave a password credential the enforcement is meant to
@@ -194,7 +218,8 @@ def signup(request):
     # Unverified until the verification link is used (#309): no
     # document claiming happens at signup.
     _send_verification_email(account)
-    token, _ = Token.objects.get_or_create(user=account)
+    log_security_event("account.signup", account.id, request)
+    token = issue_token(account)
     return Response(
         {"token": token.key, "account": _account_payload(account)},
         status=status.HTTP_201_CREATED,
@@ -215,13 +240,16 @@ def _login_response(account: Account):
                 "challenge_token": issue_challenge(account.id),
             }
         )
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return Response({"token": token.key, "account": _account_payload(account)})
 
 
 def _login_failure_key(request, email: str) -> str:
-    ip = request.META.get("REMOTE_ADDR", "")
-    return f"login-fail:{email}:{ip}"
+    return f"login-fail:{email}:{client_ip(request)}"
+
+
+def _login_failure_email_key(email: str) -> str:
+    return f"login-fail-email:{email}"
 
 
 @api_view(["POST"])
@@ -234,8 +262,17 @@ def login(request):
     # (even with the right password) until the window lapses. A
     # successful login clears the counter.
     fail_key = _login_failure_key(request, email)
+    email_fail_key = _login_failure_email_key(email)
     failures = cache.get(fail_key, 0)
-    if failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS:
+    email_failures = cache.get(email_fail_key, 0)
+    # Per email-plus-address cap, plus a higher per-email cap across
+    # addresses so distributed guessing against one account is
+    # bounded too (#331).
+    if (
+        failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS
+        or email_failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL
+    ):
+        log_security_event("auth.login_lockout", request=request)
         return _error("too many failed login attempts - try again later", 429)
     password = request.data.get("password") or ""
     account = authenticate(request, username=email, password=password)
@@ -244,9 +281,20 @@ def login(request):
             fail_key, failures + 1,
             timeout=settings.LOGIN_FAILURE_WINDOW_SECONDS,
         )
+        cache.set(
+            email_fail_key, email_failures + 1,
+            timeout=settings.LOGIN_FAILURE_WINDOW_SECONDS,
+        )
+        known = (
+            Account.objects.filter(email=email)
+            .values_list("id", flat=True)
+            .first()
+        )
+        log_security_event("auth.login_failed", known, request)
         # Same message for unknown email vs wrong password (no enumeration).
         return _error("invalid email or password", 401)
     cache.delete(fail_key)
+    cache.delete(email_fail_key)
     # SSO enforcement (#263): this domain's organisation requires
     # sign-in through its identity provider - a correct password
     # still does not sign in. The check runs after authentication
@@ -301,7 +349,7 @@ def login_two_step(request):
         return _error("invalid verification code", 401)
     invalidate_challenge(request.data.get("challenge_token") or "")
     _claim_documents(account)
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return Response({"token": token.key, "account": _account_payload(account)})
 
 
@@ -517,9 +565,11 @@ def me(request):
                 f"could not cancel the subscription: {stripe_error}",
                 status.HTTP_502_BAD_GATEWAY,
             )
+        account_id = request.user.id
         with transaction.atomic():
             _delete_owned_documents(request.user)
             request.user.delete()
+        log_security_event("account.deleted", account_id, request)
         return Response(status=status.HTTP_204_NO_CONTENT)
     if request.method == "PATCH":
         # Self-service settings: signing alerts opt-out/in, and the
@@ -639,6 +689,7 @@ def two_step_confirm(request):
                 "totp_pending_secret",
             ]
         )
+    log_security_event("auth.two_step_enabled", account.id, request)
     return Response({"recovery_codes": codes})
 
 
@@ -672,6 +723,7 @@ def two_step_disable(request):
                 "totp_pending_secret",
             ]
         )
+    log_security_event("auth.two_step_disabled", account.id, request)
     return Response({"status": "two-step authentication disabled"})
 
 
@@ -756,6 +808,9 @@ def api_keys(request):
             409,
         )
     key, raw_key = ApiKey.generate(request.user, name)
+    log_security_event(
+        "api_key.created", request.user.id, request, api_key_id=str(key.id)
+    )
     return Response(
         _api_key_payload(key, raw_key), status=status.HTTP_201_CREATED
     )
@@ -771,6 +826,9 @@ def api_key_revoke(request, key_id):
         return _error("API key is already revoked", 409)
     key.revoked_at = timezone.now()
     key.save(update_fields=["revoked_at"])
+    log_security_event(
+        "api_key.revoked", request.user.id, request, api_key_id=str(key.id)
+    )
     return Response(_api_key_payload(key))
 
 
@@ -790,6 +848,13 @@ def api_key_rotate(request, key_id):
         key.revoked_at = timezone.now()
         key.save(update_fields=["revoked_at"])
         new_key, raw_key = ApiKey.generate(request.user, key.name)
+    log_security_event(
+        "api_key.rotated",
+        request.user.id,
+        request,
+        api_key_id=str(new_key.id),
+        replaced_api_key_id=str(key.id),
+    )
     return Response(_api_key_payload(new_key, raw_key), status=201)
 
 
@@ -799,6 +864,22 @@ def api_key_rotate(request, key_id):
 def password_reset(request):
     """Email a reset link. Always 200 - never reveal whether the email exists."""
     email = (request.data.get("email") or "").strip().lower()
+    # Reset-mail flooding guard (#331): caps per client
+    # address-plus-email and per email. A capped request answers the
+    # same 200 and sends nothing, so the limit reveals nothing about
+    # whether the account exists.
+    ip_hit = _rate_limit_hit(
+        f"password-reset:{client_ip(request)}:{email}",
+        settings.PASSWORD_RESET_MAX_PER_IP_EMAIL,
+        settings.PASSWORD_RESET_RATE_WINDOW_SECONDS,
+    )
+    email_hit = _rate_limit_hit(
+        f"password-reset-email:{email}",
+        settings.PASSWORD_RESET_MAX_PER_EMAIL,
+        settings.PASSWORD_RESET_RATE_WINDOW_SECONDS,
+    )
+    if ip_hit or email_hit:
+        return Response({"status": "ok"})
     try:
         account = Account.objects.get(email=email, is_active=True)
     except Account.DoesNotExist:
@@ -807,6 +888,9 @@ def password_reset(request):
     token = _token_generator.make_token(account)
     reset_url = (
         f"{settings.FRONTEND_URL}/reset-password?uid={uid}&token={token}"
+    )
+    log_security_event(
+        "auth.password_reset_requested", account.id, request
     )
     send_mail(
         "Reset your SignSeen password",
@@ -843,6 +927,9 @@ def password_reset_confirm(request):
     # Invalidate existing API tokens on password change.
     Token.objects.filter(user=account).delete()
     _claim_documents(account)
+    log_security_event(
+        "auth.password_reset_confirmed", account.id, request
+    )
     return Response({"status": "password updated"})
 
 

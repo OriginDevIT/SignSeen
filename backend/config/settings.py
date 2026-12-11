@@ -97,24 +97,47 @@ MIDDLEWARE = [
 # The app is never meant to be framed by another site.
 X_FRAME_OPTIONS = "DENY"
 
-# --- Production hardening (issue #39) ----------------------------------------
-# All opt-in via env so local development is unaffected; the
-# self-hosting guide (docs/self-hosting.md) sets them for production.
-# Behind the Caddy TLS proxy, tell Django the original scheme so secure
-# redirects and absolute URLs are correct.
-if os.environ.get("DJANGO_BEHIND_TLS_PROXY", "0") == "1":
+# --- Production hardening (issue #39, #314) ----------------------------------
+# Secure defaults when DEBUG is off, each env-overridable so an
+# http-only self-host can opt out deliberately; local development
+# (DEBUG on) is unaffected. A blank value means unset, like
+# _env_int above.
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "")
+    if raw.strip() == "":
+        return default
+    return raw == "1"
+
+
+# Behind a TLS-terminating proxy (Caddy, a platform edge), trust its
+# forwarded proto so the HTTPS redirect and absolute URLs are
+# correct instead of looping. Opt-in on purpose: trusting the
+# header from direct clients would let anyone claim https. The
+# compose overlays and one-click configs that sit behind such a
+# proxy set DJANGO_BEHIND_TLS_PROXY=1.
+if _env_flag("DJANGO_BEHIND_TLS_PROXY", False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# Secure cookies default ON when DEBUG is off; override explicitly if a
-# deployment terminates TLS elsewhere.
-_secure_cookies = os.environ.get("DJANGO_SECURE_COOKIES")
-if _secure_cookies is None:
-    SESSION_COOKIE_SECURE = not DEBUG
-    CSRF_COOKIE_SECURE = not DEBUG
-else:
-    SESSION_COOKIE_SECURE = _secure_cookies == "1"
-    CSRF_COOKIE_SECURE = _secure_cookies == "1"
-SECURE_HSTS_SECONDS = _env_int("DJANGO_HSTS_SECONDS", 0)
+# Secure cookies default ON when DEBUG is off; override explicitly
+# for an http-only deployment.
+SESSION_COOKIE_SECURE = _env_flag("DJANGO_SECURE_COOKIES", not DEBUG)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+# Redirect plain HTTP to HTTPS by default in production. Behind a
+# TLS proxy this needs DJANGO_BEHIND_TLS_PROXY=1 (above) or every
+# request looks like http and the redirect loops; the health probe
+# answers ahead of the redirect, so platform checks over http
+# still pass. Http-only self-hosts set DJANGO_SECURE_SSL_REDIRECT=0.
+SECURE_SSL_REDIRECT = _env_flag("DJANGO_SECURE_SSL_REDIRECT", not DEBUG)
+# HSTS for a year by default in production, subdomains included.
+# Preload stays off unless explicitly enabled: it is hard to undo
+# and needs a separate submission. Http-only self-hosts set
+# DJANGO_HSTS_SECONDS=0.
+SECURE_HSTS_SECONDS = _env_int(
+    "DJANGO_HSTS_SECONDS", 0 if DEBUG else 31536000
+)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
+SECURE_HSTS_PRELOAD = _env_flag("DJANGO_HSTS_PRELOAD", False)
 # Login brute-force guard (apps.accounts): failed attempts allowed per
 # email+IP inside the window before the login endpoint answers 429.
 LOGIN_MAX_FAILED_ATTEMPTS = _env_int("LOGIN_MAX_FAILED_ATTEMPTS", 10)
@@ -129,6 +152,32 @@ EMAIL_VERIFICATION_RESEND_MAX = _env_int("EMAIL_VERIFICATION_RESEND_MAX", 5)
 EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
     "EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS", 3600
 )
+# Auth rate limits (#331): a higher per-email login failure cap
+# across addresses (the per email-plus-address cap above still
+# applies first), password-reset request caps per address-plus-email
+# and per email, and a signup attempt cap per address-plus-email.
+LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL = _env_int(
+    "LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL", 50
+)
+PASSWORD_RESET_MAX_PER_IP_EMAIL = _env_int(
+    "PASSWORD_RESET_MAX_PER_IP_EMAIL", 5
+)
+PASSWORD_RESET_MAX_PER_EMAIL = _env_int("PASSWORD_RESET_MAX_PER_EMAIL", 10)
+PASSWORD_RESET_RATE_WINDOW_SECONDS = _env_int(
+    "PASSWORD_RESET_RATE_WINDOW_SECONDS", 3600
+)
+SIGNUP_MAX_PER_IP_EMAIL = _env_int("SIGNUP_MAX_PER_IP_EMAIL", 10)
+SIGNUP_RATE_WINDOW_SECONDS = _env_int("SIGNUP_RATE_WINDOW_SECONDS", 3600)
+# Session token maximum age (#337): absolute from creation, 30 days
+# by default. An expired token answers 401 and is deleted; signing
+# in again mints a fresh one.
+AUTH_TOKEN_MAX_AGE_SECONDS = _env_int(
+    "AUTH_TOKEN_MAX_AGE_SECONDS", 30 * 24 * 3600
+)
+# Password reset link lifetime (#343): 24 hours, matching the reset
+# email text. Pinned here so a framework default change cannot
+# silently move the real lifetime away from the stated one.
+PASSWORD_RESET_TIMEOUT = 86400
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
@@ -164,6 +213,13 @@ WEBHOOK_MAX_CONSECUTIVE_FAILURES = _env_int(
 )
 WEBHOOK_MAX_ATTEMPTS = _env_int("WEBHOOK_MAX_ATTEMPTS", 6)
 WEBHOOK_ENCRYPTION_KEY = os.environ.get("WEBHOOK_ENCRYPTION_KEY", "")
+# First delivery attempts run off-request in a daemon thread so a
+# slow receiver cannot stall the ceremony that emitted the event;
+# the retry command is the durability backstop (docs/webhooks.md).
+# Set WEBHOOK_DELIVERY_ASYNC=0 for synchronous first attempts.
+WEBHOOK_DELIVERY_ASYNC = (
+    os.environ.get("WEBHOOK_DELIVERY_ASYNC", "1") == "1"
+)
 # Overall bound on a web-page render (issue #64): a slow page must fail
 # with a clean error well before the front proxy gives up (~100s).
 URL_RENDER_TIMEOUT_SECONDS = _env_int("URL_RENDER_TIMEOUT_SECONDS", 60)
@@ -242,7 +298,7 @@ AUTH_USER_MODEL = "accounts.Account"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
+        "apps.core.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
 }

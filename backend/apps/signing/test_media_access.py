@@ -138,12 +138,14 @@ def test_serializer_file_fields_null_without_access(tmp_path):
         doc = _document(owner=owner)
         _session(doc)
 
+        # Anonymous and other-account detail payloads are trimmed
+        # (#318): the file fields are absent entirely.
         anon = APIClient().get(f"/api/documents/{doc.id}/").json()
-        assert anon["original_file"] is None
-        assert anon["signed_file"] is None
+        assert "original_file" not in anon
+        assert "signed_file" not in anon
         other = other_client.get(f"/api/documents/{doc.id}/").json()
-        assert other["original_file"] is None
-        assert other["signed_file"] is None
+        assert "original_file" not in other
+        assert "signed_file" not in other
 
         own = owner_client.get(f"/api/documents/{doc.id}/").json()
         assert own["signed_file"].startswith(

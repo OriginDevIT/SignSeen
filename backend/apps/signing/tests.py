@@ -1984,7 +1984,8 @@ def test_three_signer_document_seals_once_in_order():
     doc = Document.objects.get(pk=doc_id)
     assert doc.status == Document.Status.PENDING
     assert not doc.signed_file
-    assert anon.get(f"/api/documents/{doc_id}/").json()["signed_file"] is None
+    # Anonymous detail is trimmed (#318): no file fields at all.
+    assert "signed_file" not in anon.get(f"/api/documents/{doc_id}/").json()
     # The per-session document endpoint still serves the ORIGINAL pdf -
     # nothing partially signed is downloadable as final.
     served = anon.get(f"/api/sessions/{tokens[0]}/document/")
@@ -2048,13 +2049,15 @@ def test_three_signer_document_seals_once_in_order():
     for session in SigningSession.objects.filter(document_id=doc_id):
         assert verify_chain(session) is True
 
-    # Document payload carries the per-signer state for the sender.
+    # Anonymous document payload carries per-signer progress only:
+    # order and status, no names or email addresses (#318).
     detail = anon.get(f"/api/documents/{doc_id}/").json()
-    assert [(s["signer_name"], s["status"], s["order"]) for s in detail["sessions"]] == [
-        ("Signer One", "signed", 0),
-        ("Signer Two", "signed", 1),
-        ("Signer Three", "signed", 2),
+    assert [(s["status"], s["order"]) for s in detail["sessions"]] == [
+        ("signed", 0),
+        ("signed", 1),
+        ("signed", 2),
     ]
+    assert all("signer_name" not in s for s in detail["sessions"])
 
 
 # ---------------------------------------------------------------------------

@@ -151,6 +151,16 @@ the API trusting its `X-Forwarded-Proto`. With `DJANGO_DEBUG=0` the
 app also refuses to start on a missing, placeholder, or short
 secret key, or on a wildcard host list - a deployment that forgets
 either fails loudly instead of serving with development defaults.
+With `DEBUG` off the app also defaults to redirecting HTTP to
+HTTPS and sending HSTS for a year (subdomains included, preload
+off - preload is hard to undo and needs a separate submission).
+The production overlay sits behind Caddy and trusts its
+`X-Forwarded-Proto`, so the redirect does not loop. An http-only
+self-host (no TLS anywhere) opts out deliberately:
+`DJANGO_SECURE_SSL_REDIRECT=0`, `DJANGO_HSTS_SECONDS=0`, and
+`DJANGO_SECURE_COOKIES=0` in the API environment. Behind any other
+TLS-terminating proxy, set `DJANGO_BEHIND_TLS_PROXY=1` - without
+it every request looks like plain HTTP and the redirect loops.
 
 Built into the app:
 
@@ -197,3 +207,40 @@ Your part:
 - If you enable billing, use **live** Stripe keys only in production,
   and confirm the webhook endpoint shows successful deliveries in the
   Stripe dashboard after your first test purchase.
+
+## 8. Cloudflare and client IP addresses
+
+Cloudflare in front of the host is optional. The Caddyfile works
+both ways, and the difference is which client address the API sees:
+
+- **Without Cloudflare** (DNS points straight at the host): Caddy
+  terminates TLS itself, as in section 3. For `/api/*` requests
+  Caddy sets `X-Forwarded-For` to the direct peer address, which is
+  the client address. No extra configuration is needed.
+- **With Cloudflare** (DNS proxied through Cloudflare): Cloudflare
+  overwrites `CF-Connecting-IP` with the real client address, and
+  Caddy copies that value into `X-Forwarded-For` for `/api/*`
+  requests. Set the Cloudflare SSL/TLS mode to Full (Strict) so the
+  Cloudflare-to-origin leg stays encrypted and certificate-checked.
+
+How the API uses client addresses today:
+
+- The public verification rate limiter
+  (`backend/apps/signing/verify.py`) keys on `CF-Connecting-IP`
+  when present, otherwise on the peer address of the connection it
+  receives. Behind Caddy that peer address is the Caddy container,
+  so without Cloudflare all verification traffic shares one
+  rate-limit bucket. It never trusts `X-Forwarded-For`, which a
+  client can seed.
+- The login failure counter keys on email plus the peer address,
+  so the per-email throttle applies in both setups; the address
+  part distinguishes clients only when the API is reached directly.
+
+Trust boundary: `CF-Connecting-IP` is only meaningful when the
+origin accepts traffic solely through Cloudflare. If the host is
+also reachable directly, any client can send a forged
+`CF-Connecting-IP` header and choose its own verification
+rate-limit bucket. In a Cloudflare deployment, restrict inbound
+80/443 at the host firewall to Cloudflare address ranges (or use
+an authenticated origin pull) so the header cannot be forged by
+bypassing Cloudflare.

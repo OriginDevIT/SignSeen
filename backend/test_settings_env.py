@@ -141,3 +141,87 @@ def test_local_development_stays_zero_config():
     # defaults apply and the app starts.
     result = _import_settings({})
     assert result.returncode == 0, result.stderr
+
+
+# --- TLS defaults (#314) ----------------------------------------------------
+
+
+def _settings_values(env_overrides):
+    """Import settings in a subprocess and read the TLS values back
+    as JSON - the same import a container start performs."""
+    import json
+
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="config.settings")
+    env.pop("DATABASE_URL", None)
+    for name in (
+        "DJANGO_DEBUG",
+        "DJANGO_SECRET_KEY",
+        "DJANGO_ALLOWED_HOSTS",
+        "DJANGO_SECURE_SSL_REDIRECT",
+        "DJANGO_HSTS_SECONDS",
+        "DJANGO_HSTS_PRELOAD",
+        "DJANGO_BEHIND_TLS_PROXY",
+    ):
+        env.pop(name, None)
+    env.update(env_overrides)
+    code = (
+        "import django, json; django.setup();"
+        "from django.conf import settings;"
+        "print(json.dumps({"
+        "'redirect': settings.SECURE_SSL_REDIRECT,"
+        "'hsts': settings.SECURE_HSTS_SECONDS,"
+        "'subdomains': settings.SECURE_HSTS_INCLUDE_SUBDOMAINS,"
+        "'preload': settings.SECURE_HSTS_PRELOAD,"
+        "'proxy': getattr(settings, 'SECURE_PROXY_SSL_HEADER', None),"
+        "}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+PROD_ENV = {
+    "DJANGO_DEBUG": "0",
+    "DJANGO_SECRET_KEY": GOOD_SECRET,
+    "DJANGO_ALLOWED_HOSTS": "example.com",
+}
+
+
+def test_tls_defaults_on_when_debug_off():
+    values = _settings_values(PROD_ENV)
+    assert values["redirect"] is True
+    assert values["hsts"] == 31536000
+    assert values["subdomains"] is True
+    # Preload is hard to undo: opt-in only.
+    assert values["preload"] is False
+    assert values["proxy"] is None
+
+
+def test_tls_opt_outs_for_http_only_self_host():
+    values = _settings_values(
+        {
+            **PROD_ENV,
+            "DJANGO_SECURE_SSL_REDIRECT": "0",
+            "DJANGO_HSTS_SECONDS": "0",
+        }
+    )
+    assert values["redirect"] is False
+    assert values["hsts"] == 0
+    assert values["subdomains"] is False
+
+
+def test_tls_defaults_off_in_development():
+    values = _settings_values({})
+    assert values["redirect"] is False
+    assert values["hsts"] == 0
+
+
+def test_behind_tls_proxy_sets_proxy_header():
+    values = _settings_values({**PROD_ENV, "DJANGO_BEHIND_TLS_PROXY": "1"})
+    assert values["proxy"] == ["HTTP_X_FORWARDED_PROTO", "https"]

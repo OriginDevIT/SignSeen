@@ -136,9 +136,13 @@ def _receiver_answers_200():
     receiver host is a documentation name that does not resolve to
     a public address, so the SSRF guard runs in its local
     development mode here; the guard tests below turn it back on
+    explicitly. First attempts run synchronously here so delivery
+    outcomes are deterministic; the async tests turn that back on
     explicitly. Tests for the failure paths patch the opener
     again, inside the test."""
-    with override_settings(URL_FETCH_ALLOW_PRIVATE=True):
+    with override_settings(
+        URL_FETCH_ALLOW_PRIVATE=True, WEBHOOK_DELIVERY_ASYNC=False
+    ):
         with mock.patch("apps.webhooks.delivery._open") as mock_urlopen:
             _mock_urlopen_ok(mock_urlopen)
             yield mock_urlopen
@@ -1001,3 +1005,94 @@ def test_last_error_never_carries_raw_transport_detail():
     assert delivery.last_error == "connection to the receiver failed"
     assert "10.0.0.5" not in delivery.last_error
     assert "Errno" not in delivery.last_error
+
+
+# ---------------------------------------------------------------------------
+# Off-request first attempt (#315)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_emission_returns_before_first_attempt_and_thread_delivers():
+    """With async delivery on, emission records the delivery and
+    returns without attempting it; the scheduled thread performs
+    the attempt. The thread is captured, not started, so the test
+    controls when it runs."""
+    account = _make_account()
+    web = _web_client(account)
+    _create_endpoint(web)
+    doc = Document.objects.create(
+        title="Async doc",
+        sender_email=account.email,
+        owner=account,
+        original_filename="async.pdf",
+        status=Document.Status.PENDING,
+    )
+    captured = {}
+
+    class FakeThread:
+        def __init__(self, target, args, daemon, name):
+            captured["target"] = target
+            captured["args"] = args
+            captured["daemon"] = daemon
+
+        def start(self):
+            captured["started"] = True
+
+    with override_settings(WEBHOOK_DELIVERY_ASYNC=True):
+        with mock.patch(
+            "apps.webhooks.events.threading.Thread", FakeThread
+        ):
+            deliveries = emit_event("document.sent", doc)
+    assert len(deliveries) == 1
+    assert captured["started"] is True
+    assert captured["daemon"] is True
+    delivery = deliveries[0]
+    delivery.refresh_from_db()
+    # Not attempted yet, but already due for the retry backstop.
+    assert delivery.status == "pending"
+    assert delivery.attempts == 0
+    assert delivery.next_attempt_at is not None
+    delay = (delivery.next_attempt_at - delivery.created_at).total_seconds()
+    assert 55 <= delay <= 65
+    # Running the captured thread target performs the attempt.
+    captured["target"](*captured["args"])
+    delivery.refresh_from_db()
+    assert delivery.status == "delivered"
+    assert delivery.attempts == 1
+    assert delivery.next_attempt_at is None
+
+
+@pytest.mark.django_db
+def test_retry_command_picks_up_never_attempted_delivery():
+    """A delivery whose first-attempt thread never ran (process
+    exit) is picked up by the retry command once due."""
+    account = _make_account()
+    web = _web_client(account)
+    _create_endpoint(web)
+    doc = Document.objects.create(
+        title="Backstop doc",
+        sender_email=account.email,
+        owner=account,
+        original_filename="backstop.pdf",
+        status=Document.Status.PENDING,
+    )
+    with override_settings(WEBHOOK_DELIVERY_ASYNC=True):
+        with mock.patch("apps.webhooks.events.threading.Thread"):
+            deliveries = emit_event("document.sent", doc)
+    delivery = deliveries[0]
+    # Not due yet: the command leaves it alone.
+    with mock.patch("apps.webhooks.delivery._open") as mock_open:
+        _mock_urlopen_ok(mock_open)
+        call_command("process_webhook_retries")
+        assert mock_open.call_count == 0
+    WebhookDelivery.objects.filter(pk=delivery.pk).update(
+        next_attempt_at=timezone.now() - timedelta(seconds=1)
+    )
+    with mock.patch("apps.webhooks.delivery._open") as mock_open:
+        _mock_urlopen_ok(mock_open)
+        call_command("process_webhook_retries")
+        assert mock_open.call_count == 1
+    delivery.refresh_from_db()
+    assert delivery.status == "delivered"
+    assert delivery.attempts == 1
