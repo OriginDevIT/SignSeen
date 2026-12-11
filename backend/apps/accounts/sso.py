@@ -21,7 +21,9 @@ code flow with PKCE:
    different provider users can never collide on one account.
 4. The browser is redirected to the frontend callback page with a
    session token (or a two-step challenge token, when the account
-   has two-step on) - the frontend stores it like any other login.
+   has two-step on) in the URL fragment - fragments never leave the
+   browser, unlike query strings. The frontend stores the token
+   like any other login and clears the fragment from history.
 
 Only RS256 ID tokens are accepted: HS256 would verify against the
 client secret, which must never be treated as a signing key. No new
@@ -302,11 +304,14 @@ def verify_id_token(provider, id_token: str, nonce: str | None = None,
     provider's JWKS key for the token's kid, issuer exactly the
     configured issuer, audience the configured client id, not
     expired (with clock-skew tolerance), not issued in the future,
-    nonce matches when one was sent, and a subject and email
-    present. An email_verified claim of false rejects the token;
-    providers that omit the claim are asserting the email by
-    issuing the token at all. Raises SsoError on any failure.
+    nonce present and matching the sign-in request, and a subject
+    and email present. The email_verified claim must be exactly
+    true (#334): account creation, linking, and document claiming
+    key on the email address, so an absent or false claim rejects
+    the token. Raises SsoError on any failure.
     """
+    if not nonce:
+        raise SsoError("ID token nonce is required")
     if not isinstance(id_token, str) or id_token.count(".") != 2:
         raise SsoError("malformed ID token")
     header_segment, payload_segment, signature_segment = id_token.split(".")
@@ -355,14 +360,12 @@ def verify_id_token(provider, id_token: str, nonce: str | None = None,
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > now + _CLOCK_SKEW_SECONDS:
         raise SsoError("ID token was issued in the future")
-    if nonce is not None and not hmac.compare_digest(
-        str(claims.get("nonce") or ""), nonce
-    ):
+    if not hmac.compare_digest(str(claims.get("nonce") or ""), nonce):
         raise SsoError("ID token nonce does not match the sign-in request")
     subject = claims.get("sub") or ""
     if not subject:
         raise SsoError("ID token carries no subject")
-    if claims.get("email_verified") is False:
+    if claims.get("email_verified") is not True:
         raise SsoError("ID token email is not verified")
     email = (claims.get("email") or "").strip().lower()
     if not email or "@" not in email:

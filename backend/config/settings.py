@@ -152,6 +152,32 @@ EMAIL_VERIFICATION_RESEND_MAX = _env_int("EMAIL_VERIFICATION_RESEND_MAX", 5)
 EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
     "EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS", 3600
 )
+# Auth rate limits (#331): a higher per-email login failure cap
+# across addresses (the per email-plus-address cap above still
+# applies first), password-reset request caps per address-plus-email
+# and per email, and a signup attempt cap per address-plus-email.
+LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL = _env_int(
+    "LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL", 50
+)
+PASSWORD_RESET_MAX_PER_IP_EMAIL = _env_int(
+    "PASSWORD_RESET_MAX_PER_IP_EMAIL", 5
+)
+PASSWORD_RESET_MAX_PER_EMAIL = _env_int("PASSWORD_RESET_MAX_PER_EMAIL", 10)
+PASSWORD_RESET_RATE_WINDOW_SECONDS = _env_int(
+    "PASSWORD_RESET_RATE_WINDOW_SECONDS", 3600
+)
+SIGNUP_MAX_PER_IP_EMAIL = _env_int("SIGNUP_MAX_PER_IP_EMAIL", 10)
+SIGNUP_RATE_WINDOW_SECONDS = _env_int("SIGNUP_RATE_WINDOW_SECONDS", 3600)
+# Session token maximum age (#337): absolute from creation, 30 days
+# by default. An expired token answers 401 and is deleted; signing
+# in again mints a fresh one.
+AUTH_TOKEN_MAX_AGE_SECONDS = _env_int(
+    "AUTH_TOKEN_MAX_AGE_SECONDS", 30 * 24 * 3600
+)
+# Password reset link lifetime (#343): 24 hours, matching the reset
+# email text. Pinned here so a framework default change cannot
+# silently move the real lifetime away from the stated one.
+PASSWORD_RESET_TIMEOUT = 86400
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
@@ -272,7 +298,7 @@ AUTH_USER_MODEL = "accounts.Account"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
+        "apps.core.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
 }

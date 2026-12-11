@@ -67,7 +67,9 @@ The login page lists every active provider as a "Continue with
 link to the backend, which redirects the browser to the provider;
 the provider sends the browser back to the callback, and the
 frontend callback page (`/login/sso`) stores the session token
-exactly like any other login.
+exactly like any other login. The token travels in the URL
+fragment, not the query string, and the callback page clears the
+fragment from browser history as soon as it reads it.
 
 ## Attribute mapping
 
@@ -78,7 +80,7 @@ provider is trusted:
 | --- | --- |
 | `sub` | The identity link: the (provider, subject) pair is stored and maps to exactly one account. |
 | `email` | The account key, lowercased. The sign-in links to the account with this email, or creates one. |
-| `email_verified` | `false` rejects the sign-in. Providers that omit the claim are asserting the email by issuing the token at all. |
+| `email_verified` | Must be exactly `true`. An absent or `false` claim rejects the sign-in: account creation, linking, and document claiming key on the email address, so the provider has to assert the address is verified. Configure the provider to include the claim (some providers only emit it when the email scope or a claim mapping asks for it). |
 | `name` | Seeds the account name, but only for a newly created account - an existing account keeps its name. |
 | `iss`, `aud`, `exp`, `iat`, `nonce` | Must match the configured issuer, the configured client id, the current time (60 seconds of clock skew tolerated), and the nonce sent with the sign-in request. Only RS256 signatures are accepted. |
 
@@ -141,7 +143,8 @@ as a button); `--deactivate` removes the button as well.
 - Sign-in attempts are single-use by construction: state is
   signed and expires after 10 minutes
   (`SSO_STATE_TTL_SECONDS`), the PKCE verifier travels inside
-  that state, and the ID-token nonce must match the request.
+  that state, and the ID-token nonce must be present and match the
+request.
 
 Password sign-in keeps working while the provider is down, unless
 enforcement is on for the account's domain. In that case the
