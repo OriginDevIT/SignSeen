@@ -414,7 +414,10 @@ export default function SendPage() {
       const result = await sendDocument(draft.id, getDraftToken(draft.id));
       setSessions(result.sessions);
       setSendResult(draft.id, result.sessions);
-      clearDraftToken(draft.id);
+      // The draft token stays in sessionStorage after send (#308):
+      // it is the anonymous sender's credential for the tracking
+      // page (sender view, reminders, signed download) and dies
+      // with the tab. Discarding a draft still clears it.
       goStep("done", null, draft.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong.");

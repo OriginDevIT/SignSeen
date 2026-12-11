@@ -230,7 +230,9 @@ const DRAFT_TOKEN_KEY_PREFIX = "signseen_draft_token:";
 
 /** Anonymous sender's draft credential (#89), kept in sessionStorage
  * keyed by draft id: it authorizes field edits, PATCH, discard and
- * send on that draft only, and it dies with the tab. */
+ * send on that draft, and after send it carries the sender's
+ * tracking-page access (reminders, signed download, #308). It dies
+ * with the tab. */
 export function getDraftToken(docId: string): string | null {
   if (typeof window === "undefined") return null;
   return window.sessionStorage.getItem(`${DRAFT_TOKEN_KEY_PREFIX}${docId}`);
