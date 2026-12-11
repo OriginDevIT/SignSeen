@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { completeTwoStepLogin, login } from "../../lib/api";
 import HomeHeader from "../../components/HomeHeader";
 import GoogleSignIn from "../../components/GoogleSignIn";
+import SsoSignIn from "../../components/SsoSignIn";
 import PasswordInput from "../../components/PasswordInput";
 
 const card: React.CSSProperties = {
@@ -183,6 +184,7 @@ export default function LoginPage() {
         </button>
       </form>
       <GoogleSignIn onError={setError} />
+      <SsoSignIn />
       <p style={{ fontSize: "0.9rem", opacity: 0.7, margin: 0 }}>
         <a href="/reset-password">Forgot your password?</a>
         {" · "}

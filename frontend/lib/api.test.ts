@@ -7,6 +7,7 @@ import {
   deleteWebhook,
   getDocumentReminders,
   listApiKeys,
+  listSsoProviders,
   listWebhookDeliveries,
   listWebhooks,
   mediaUrl,
@@ -14,6 +15,7 @@ import {
   rotateApiKey,
   rotateWebhookSecret,
   sessionDocumentUrl,
+  ssoLoginUrl,
   setRemindersEnabled,
   submitSignature,
   updateWebhook,
@@ -1465,5 +1467,31 @@ describe("Webhooks", () => {
     expect(log.deliveries[0].status).toBe("delivered");
     const [url] = vi.mocked(fetch).mock.calls[0];
     expect(url).toContain("/api/auth/webhooks/ep-1/deliveries/");
+  });
+});
+
+describe("listSsoProviders (#263)", () => {
+  it("fetches the active providers without auth", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse([
+        { id: "prov-1", name: "Acme Corp", domain: "acme.example" },
+      ])
+    );
+    const providers = await listSsoProviders();
+    expect(providers).toEqual([
+      { id: "prov-1", name: "Acme Corp", domain: "acme.example" },
+    ]);
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/auth/sso/providers/");
+    expect(init?.method).toBe("GET");
+    expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+  });
+});
+
+describe("ssoLoginUrl (#263)", () => {
+  it("builds the backend authorization-start URL for a provider", () => {
+    expect(ssoLoginUrl("prov-1")).toBe(
+      "http://localhost:8000/api/auth/sso/login/?provider=prov-1"
+    );
   });
 });

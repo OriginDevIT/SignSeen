@@ -27,6 +27,7 @@ from rest_framework.response import Response
 
 from .google_auth import verify_google_id_token
 from .models import Account, ApiKey, RecoveryCode
+from .sso import enforcing_provider_for_email
 from .two_step import (
     consume_challenge,
     decrypt_totp_secret,
@@ -170,6 +171,18 @@ def login(request):
         # Same message for unknown email vs wrong password (no enumeration).
         return _error("invalid email or password", 401)
     cache.delete(fail_key)
+    # SSO enforcement (#263): this domain's organisation requires
+    # sign-in through its identity provider - a correct password
+    # still does not sign in. The check runs after authentication
+    # succeeds, so an unknown email still answers the generic
+    # invalid-credentials message above.
+    enforcing = enforcing_provider_for_email(email)
+    if enforcing is not None:
+        return _error(
+            f"sign in with {enforcing.name} instead - password "
+            "sign-in is disabled for this organisation",
+            403,
+        )
     _claim_documents(account)
     return _login_response(account)
 
@@ -288,6 +301,15 @@ def google_login(request):
         identity = verify_google_id_token(request.data.get("id_token") or "")
     except ValueError:
         return _error("invalid google credential", 401)
+    # SSO enforcement (#263): this domain's organisation requires
+    # sign-in through its identity provider, not Google.
+    enforcing = enforcing_provider_for_email(identity["email"])
+    if enforcing is not None:
+        return _error(
+            f"sign in with {enforcing.name} instead - Google sign-in "
+            "is disabled for this organisation",
+            403,
+        )
     account = Account.objects.filter(email=identity["email"]).first()
     if account is None:
         # A verified Google name seeds the account; an overlong one is

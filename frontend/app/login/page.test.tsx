@@ -16,6 +16,9 @@ vi.mock("../../lib/api", async (importOriginal) => {
     ...actual,
     login: vi.fn(),
     completeTwoStepLogin: vi.fn(),
+    // No SSO providers in the login-page tests: the SSO buttons
+    // have their own tests (components/SsoSignIn.test.tsx).
+    listSsoProviders: vi.fn().mockResolvedValue([]),
   };
 });
 

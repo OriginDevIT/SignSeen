@@ -65,6 +65,15 @@ tags:
       leaked key cannot change the account's second factor. See
       docs/two-step-authentication.md. They live under /api/auth/,
       outside the /api/v1/ version prefix.
+  - name: Single sign-on
+    description: >-
+      Sign-in via an organisation's OpenID Connect provider. The
+      flow is a browser redirect flow, not a JSON API: the login
+      page links to /api/auth/sso/login/, the provider redirects
+      back to /api/auth/sso/callback/, and the callback redirects
+      on to the frontend with a session token (or a two-step
+      challenge token). See docs/single-sign-on.md. They live under
+      /api/auth/, outside the /api/v1/ version prefix.
 security:
   - ApiKeyAuth: []
 paths:
@@ -471,6 +480,88 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/auth/sso/providers/:
+    get:
+      tags: [Single sign-on]
+      summary: List the active SSO providers
+      description: >-
+        The providers configured for this deployment, for the login
+        page's sign-in buttons. Public: name and domain only.
+      responses:
+        "200":
+          description: Active providers, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, domain]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    name:
+                      type: string
+                      example: Acme Corp
+                    domain:
+                      type: string
+                      description: Email domain the provider serves, or empty.
+                      example: acme.example
+  /api/auth/sso/login/:
+    get:
+      tags: [Single sign-on]
+      summary: Start sign-in with a provider
+      description: >-
+        Redirects the browser to the provider's authorization
+        endpoint (authorization code flow with PKCE). State is
+        signed and expires after 10 minutes.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "302":
+          description: Redirect to the provider's authorization endpoint.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: The provider could not be reached.
+  /api/auth/sso/callback/:
+    get:
+      tags: [Single sign-on]
+      summary: Finish sign-in from the provider
+      description: >-
+        The provider redirects here with a code; the backend
+        exchanges it, verifies the RS256 ID token against the
+        provider's JWKS, resolves the account by verified email
+        (linking to an existing account, never duplicating it),
+        and redirects to the frontend callback page with a session
+        token, a two-step challenge token, or an error message. A
+        provider refusal, a bad state, or an unverifiable answer
+        all redirect with an error instead of signing in.
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          description: Set by the provider when it refuses the sign-in.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: >-
+            Redirect to the frontend SSO callback page
+            (/login/sso) with token, challenge_token, or error.
   /api/auth/two-step/setup/:
     post:
       tags: [Two-step authentication]

@@ -101,6 +101,7 @@ and the deployment files (`Caddyfile`,
 - `../webhooks.md` - webhook events, payloads, signature checks.
 - `../mcp-server.md` - MCP server setup and tools.
 - `../two-step-authentication.md` - two-step authentication.
+- `../single-sign-on.md` - single sign-on via OpenID Connect.
 - `../client-side-verification.md` - client-side verification.
 - `../deadlines-and-reminders.md` - signing deadlines and reminders.
 - `../openapi.yaml` - versioned public API.

@@ -760,6 +760,34 @@ export async function loginWithGoogle(idToken: string): Promise<LoginResult> {
   return result;
 }
 
+/* ------------------------------------------------------------------ */
+/* Single sign-on via OpenID Connect (#263): the login page lists    */
+/* the organisation providers the server has configured, and each    */
+/* button is a plain link to the backend authorization redirect -    */
+/* no JavaScript SDK, no token handling on this side. The provider    */
+/* sends the browser back to /login/sso, which stores the session    */
+/* token (or completes the two-step challenge) like any other login. */
+/* ------------------------------------------------------------------ */
+
+export interface SsoProviderInfo {
+  id: string;
+  name: string;
+  domain: string;
+}
+
+export async function listSsoProviders(): Promise<SsoProviderInfo[]> {
+  return req<SsoProviderInfo[]>(
+    "/api/auth/sso/providers/",
+    { method: "GET" },
+    { auth: false }
+  );
+}
+
+/** The backend URL that starts sign-in with a provider. */
+export function ssoLoginUrl(providerId: string): string {
+  return `${API_BASE}/api/auth/sso/login/?provider=${encodeURIComponent(providerId)}`;
+}
+
 export async function logout(): Promise<void> {
   try {
     await req("/api/auth/logout/", { method: "POST" });

@@ -251,3 +251,96 @@ class RecoveryCode(models.Model):
 
     def __str__(self) -> str:
         return f"Recovery code for {self.account_id} (used: {self.is_used})"
+
+
+class SsoProvider(models.Model):
+    """An organisation's OpenID Connect identity provider (#263).
+
+    Configured by the deployment operator (see the
+    ``configure_sso_provider`` management command) - there is no
+    self-service setup, so a random account cannot point sign-in
+    at its own provider. ``issuer`` is the provider's base URL
+    (``https://login.microsoftonline.com/<tenant>/v2.0`` for Entra
+    ID, ``https://<domain>.okta.com`` for Okta); discovery reads
+    ``<issuer>/.well-known/openid-configuration``. ``domain`` is
+    the email domain this provider serves: with ``enforce_sso``
+    on, password and Google sign-in for that domain are refused
+    and those accounts must come through this provider.
+    ``client_secret`` is stored Fernet-encrypted (see
+    ``apps.accounts.sso``); a blank secret means a public client.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    issuer = models.URLField(max_length=500, unique=True)
+    client_id = models.CharField(max_length=255)
+    client_secret_encrypted = models.CharField(
+        max_length=500, blank=True, default=""
+    )
+    domain = models.CharField(max_length=255, blank=True, default="")
+    enforce_sso = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def save(self, *args, **kwargs):
+        # Normalise once, at the write: issuer without a trailing
+        # slash (discovery appends the well-known path), domain
+        # lowercased (enforcement compares case-insensitively).
+        self.issuer = (self.issuer or "").strip().rstrip("/")
+        self.domain = (self.domain or "").strip().lower()
+        super().save(*args, **kwargs)
+
+    @property
+    def client_secret(self) -> str:
+        """The raw client secret, or "" when none is configured.
+        Decryption failure is an SsoError - the provider must be
+        re-configured, not silently treated as a public client."""
+        if not self.client_secret_encrypted:
+            return ""
+        from .sso import decrypt_client_secret
+
+        return decrypt_client_secret(self.client_secret_encrypted)
+
+    def set_client_secret(self, raw_secret: str) -> None:
+        """Store a client secret encrypted. An empty value clears
+        it (public client). Does not save - the caller does."""
+        if not raw_secret:
+            self.client_secret_encrypted = ""
+            return
+        from .sso import encrypt_client_secret
+
+        self.client_secret_encrypted = encrypt_client_secret(raw_secret)
+
+    def __str__(self) -> str:
+        return f"SSO provider {self.name} ({self.issuer})"
+
+
+class SsoIdentity(models.Model):
+    """A link between an account and one identity at one provider
+    (#263). The pair (provider, subject) is unique: one provider
+    user maps to exactly one account, so two provider users can
+    never collide on one account, and a sign-in resolves to the
+    same account even if the provider's email claim changes. The
+    account itself is keyed by email (see google_auth): a first
+    SSO sign-in for an existing password account links to that
+    account instead of creating a duplicate."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        Account, related_name="sso_identities", on_delete=models.CASCADE
+    )
+    provider = models.ForeignKey(
+        SsoProvider, related_name="identities", on_delete=models.CASCADE
+    )
+    subject = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("provider", "subject")]
+
+    def __str__(self) -> str:
+        return f"SSO identity {self.subject} at {self.provider_id} for {self.account_id}"

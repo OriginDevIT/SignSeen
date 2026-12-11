@@ -1,12 +1,15 @@
 from django.urls import path
 
-from . import views
+from . import sso_views, views
 
 urlpatterns = [
     path("signup/", views.signup, name="account-signup"),
     path("login/", views.login, name="account-login"),
     path("login/two-step/", views.login_two_step, name="account-login-two-step"),
     path("google/", views.google_login, name="account-google-login"),
+    path("sso/providers/", sso_views.sso_providers, name="account-sso-providers"),
+    path("sso/login/", sso_views.sso_login, name="account-sso-login"),
+    path("sso/callback/", sso_views.sso_callback, name="account-sso-callback"),
     path("two-step/setup/", views.two_step_setup, name="account-two-step-setup"),
     path(
         "two-step/confirm/",

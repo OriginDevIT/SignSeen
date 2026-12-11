@@ -254,6 +254,20 @@ BILLING_PURGE_DAYS = _env_int("BILLING_PURGE_DAYS", 180)
 # ID as NEXT_PUBLIC_GOOGLE_CLIENT_ID.
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 
+# --- Single sign-on via OpenID Connect (#263) ------------------------------
+# Providers are configured in the database (see the
+# configure_sso_provider management command and
+# docs/single-sign-on.md), not here. SSO_ENCRYPTION_KEY, when set,
+# is the Fernet key that encrypts stored OIDC client secrets;
+# otherwise the key is derived from SECRET_KEY (same pattern as
+# two-step and webhook secrets). SSO_STATE_TTL_SECONDS is how long
+# a sign-in attempt may take between the authorization redirect and
+# the callback; SSO_HTTP_TIMEOUT_SECONDS bounds each request to the
+# provider (discovery, JWKS, code exchange).
+SSO_ENCRYPTION_KEY = os.environ.get("SSO_ENCRYPTION_KEY", "")
+SSO_STATE_TTL_SECONDS = _env_int("SSO_STATE_TTL_SECONDS", 600)
+SSO_HTTP_TIMEOUT_SECONDS = _env_int("SSO_HTTP_TIMEOUT_SECONDS", 10)
+
 # File storage for uploads, evidence images, and sealed PDFs.
 # (Object storage like GCS comes with the hosted deployment; local disk is
 # the self-host default.)
