@@ -239,6 +239,7 @@ API service (from the stack parameters):
 | `DJANGO_BEHIND_TLS_PROXY` | Yes | `1`. Set by the template. TLS terminates at the load balancer when a certificate is configured; without one the header still reports the real scheme. |
 | `DJANGO_SECURE_COOKIES` | Yes | `1` with a certificate, `0` without. Set by the template from `CertificateArn`. On a plain-HTTP stack the cookies must NOT be Secure-flagged, or browsers refuse to send them and nobody can sign in. |
 | `DJANGO_HSTS_SECONDS` | Yes | `31536000` with a certificate, `0` without. Set by the template from `CertificateArn`. |
+| `DJANGO_SECURE_SSL_REDIRECT` | Yes | `1` with a certificate, `0` without. Set by the template from `CertificateArn`; the app defaults it on when `DEBUG` is off, which would loop on a plain-HTTP stack. |
 | `FRONTEND_URL` | Yes | The app URL: `https://<domain>` with a certificate, `http://<load-balancer-dns>` without. Set by the template. The API builds signing, password-reset, and status links in emails from this value; left at its `http://localhost:3000` default, every emailed link points at localhost. |
 | `CORS_ALLOWED_ORIGINS` | Yes | Same value as `FRONTEND_URL`. Set by the template. The API defaults to `http://localhost:3000,http://127.0.0.1:3000` only, so browsers block the frontend's calls until the web origin is listed. |
 | `EMAIL_BACKEND` | No | `django.core.mail.backends.console.EmailBackend` by default (mail is only logged). Set to `django.core.mail.backends.smtp.EmailBackend` when you configure real mail. |

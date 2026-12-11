@@ -115,3 +115,30 @@ def test_health_check_answers_for_internal_probe_host():
         assert probe.headers.get("X-Frame-Options") == "DENY"
         other = client.get("/api/auth/webhooks/", HTTP_HOST="10.0.0.5")
         assert other.status_code == 400
+
+
+@pytest.mark.django_db
+def test_https_redirect_and_proxy_header():
+    """Plain HTTP redirects to HTTPS when the production default is
+    on; a request the TLS proxy already terminated (forwarded
+    proto https) is not redirected, so there is no loop behind
+    Caddy. The health probe answers either way."""
+    from django.test import override_settings
+
+    client = APIClient()
+    with override_settings(
+        SECURE_SSL_REDIRECT=True,
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+        ALLOWED_HOSTS=["example.com"],
+    ):
+        plain = client.get("/api/auth/webhooks/", HTTP_HOST="example.com")
+        assert plain.status_code == 301
+        assert plain.headers["Location"].startswith("https://example.com/")
+        proxied = client.get(
+            "/api/auth/webhooks/",
+            HTTP_HOST="example.com",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        assert proxied.status_code == 401
+        probe = client.get("/api/health/", HTTP_HOST="10.0.0.5")
+        assert probe.status_code == 200

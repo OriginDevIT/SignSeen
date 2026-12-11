@@ -97,24 +97,47 @@ MIDDLEWARE = [
 # The app is never meant to be framed by another site.
 X_FRAME_OPTIONS = "DENY"
 
-# --- Production hardening (issue #39) ----------------------------------------
-# All opt-in via env so local development is unaffected; the
-# self-hosting guide (docs/self-hosting.md) sets them for production.
-# Behind the Caddy TLS proxy, tell Django the original scheme so secure
-# redirects and absolute URLs are correct.
-if os.environ.get("DJANGO_BEHIND_TLS_PROXY", "0") == "1":
+# --- Production hardening (issue #39, #314) ----------------------------------
+# Secure defaults when DEBUG is off, each env-overridable so an
+# http-only self-host can opt out deliberately; local development
+# (DEBUG on) is unaffected. A blank value means unset, like
+# _env_int above.
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "")
+    if raw.strip() == "":
+        return default
+    return raw == "1"
+
+
+# Behind a TLS-terminating proxy (Caddy, a platform edge), trust its
+# forwarded proto so the HTTPS redirect and absolute URLs are
+# correct instead of looping. Opt-in on purpose: trusting the
+# header from direct clients would let anyone claim https. The
+# compose overlays and one-click configs that sit behind such a
+# proxy set DJANGO_BEHIND_TLS_PROXY=1.
+if _env_flag("DJANGO_BEHIND_TLS_PROXY", False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# Secure cookies default ON when DEBUG is off; override explicitly if a
-# deployment terminates TLS elsewhere.
-_secure_cookies = os.environ.get("DJANGO_SECURE_COOKIES")
-if _secure_cookies is None:
-    SESSION_COOKIE_SECURE = not DEBUG
-    CSRF_COOKIE_SECURE = not DEBUG
-else:
-    SESSION_COOKIE_SECURE = _secure_cookies == "1"
-    CSRF_COOKIE_SECURE = _secure_cookies == "1"
-SECURE_HSTS_SECONDS = _env_int("DJANGO_HSTS_SECONDS", 0)
+# Secure cookies default ON when DEBUG is off; override explicitly
+# for an http-only deployment.
+SESSION_COOKIE_SECURE = _env_flag("DJANGO_SECURE_COOKIES", not DEBUG)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+# Redirect plain HTTP to HTTPS by default in production. Behind a
+# TLS proxy this needs DJANGO_BEHIND_TLS_PROXY=1 (above) or every
+# request looks like http and the redirect loops; the health probe
+# answers ahead of the redirect, so platform checks over http
+# still pass. Http-only self-hosts set DJANGO_SECURE_SSL_REDIRECT=0.
+SECURE_SSL_REDIRECT = _env_flag("DJANGO_SECURE_SSL_REDIRECT", not DEBUG)
+# HSTS for a year by default in production, subdomains included.
+# Preload stays off unless explicitly enabled: it is hard to undo
+# and needs a separate submission. Http-only self-hosts set
+# DJANGO_HSTS_SECONDS=0.
+SECURE_HSTS_SECONDS = _env_int(
+    "DJANGO_HSTS_SECONDS", 0 if DEBUG else 31536000
+)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
+SECURE_HSTS_PRELOAD = _env_flag("DJANGO_HSTS_PRELOAD", False)
 # Login brute-force guard (apps.accounts): failed attempts allowed per
 # email+IP inside the window before the login endpoint answers 429.
 LOGIN_MAX_FAILED_ATTEMPTS = _env_int("LOGIN_MAX_FAILED_ATTEMPTS", 10)

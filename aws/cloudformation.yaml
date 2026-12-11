@@ -600,7 +600,8 @@ Resources:
             # forwarded proto.
             - Name: DJANGO_BEHIND_TLS_PROXY
               Value: "1"
-            # Secure cookies and HSTS only make sense with TLS. On a
+            # Secure cookies, HSTS, and the HTTPS redirect only make
+            # sense with TLS. On a
             # plain-HTTP stack the cookies must NOT be Secure-flagged
             # or browsers refuse to send them and nobody can sign in;
             # with a certificate both flip on.
@@ -608,6 +609,12 @@ Resources:
               Value: !If [UseHttps, "1", "0"]
             - Name: DJANGO_HSTS_SECONDS
               Value: !If [UseHttps, "31536000", "0"]
+            # Same flip for the HTTPS redirect, which defaults on
+            # when DEBUG is off: on a plain-HTTP stack it would
+            # redirect every request to a listener that does not
+            # exist.
+            - Name: DJANGO_SECURE_SSL_REDIRECT
+              Value: !If [UseHttps, "1", "0"]
             # Links in emails point at the web app, which shares the
             # load balancer's address. The API defaults to
             # http://localhost:3000, which puts localhost in every
