@@ -72,6 +72,7 @@ def test_password_reset_flow():
 
     client = APIClient()
     signup(client)
+    mail.outbox.clear()  # the signup verification email (#309)
     # Unknown emails still get 200 (no enumeration).
     assert client.post(
         "/api/auth/password-reset/", {"email": "nobody@example.com"}, format="json"
@@ -360,14 +361,15 @@ def test_google_login_links_existing_password_account(settings, monkeypatch):
         "/api/auth/google/", {"id_token": "fake-token"}, format="json"
     )
     assert response.status_code == 200
-    # Linked, not duplicated - and the password still works afterwards.
+    # Linked, not duplicated. The password account was unverified,
+    # so linking invalidates its password (#309).
     assert response.json()["account"]["id"] == password_id
     assert Account.objects.filter(email="a@example.com").count() == 1
     assert client.post(
         "/api/auth/login/",
         {"email": "a@example.com", "password": "longpassword1"},
         format="json",
-    ).status_code == 200
+    ).status_code == 401
 
 
 @pytest.mark.django_db
@@ -505,7 +507,10 @@ def test_delete_account_removes_account_documents_and_files():
     ]
     for path in paths:
         assert os.path.exists(path)
-    # An anonymous send from the same email is the account's too.
+    # An anonymous send from the same email is the verified
+    # account's too (#309).
+    account.email_verified = True
+    account.save(update_fields=["email_verified"])
     anon = Document.objects.create(
         title="Anonymous", sender_email=account.email, owner=None
     )

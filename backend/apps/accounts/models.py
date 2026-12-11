@@ -73,6 +73,15 @@ class Account(AbstractBaseUser, PermissionsMixin):
     # as the sender's name where the sender appears as a signer.
     # Distinct from brand_name below, which is premium display branding.
     name = models.CharField(max_length=120, blank=True, default="")
+    # Control of the email address has been proven (#309): by the
+    # verification link, by a password reset link, or by a Google /
+    # SSO identity asserting the address. Owner-less documents are
+    # claimed only for a verified address, so an account registered
+    # with an address the registrant does not control cannot take
+    # over that address's documents. Existing accounts start
+    # unverified; unverified accounts can sign in and use the
+    # product, but claiming and identity linking wait for proof.
+    email_verified = models.BooleanField(default=False)
     tier = models.CharField(
         max_length=16, choices=Tier.choices, default=Tier.FREE
     )

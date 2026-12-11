@@ -74,6 +74,16 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 # email+IP inside the window before the login endpoint answers 429.
 LOGIN_MAX_FAILED_ATTEMPTS = _env_int("LOGIN_MAX_FAILED_ATTEMPTS", 10)
 LOGIN_FAILURE_WINDOW_SECONDS = _env_int("LOGIN_FAILURE_WINDOW_SECONDS", 900)
+# Email verification (#309): the signed verification link lives this
+# long, and a signed-in unverified account may request this many
+# resends inside the window before the resend endpoint answers 429.
+EMAIL_VERIFICATION_TIMEOUT_SECONDS = _env_int(
+    "EMAIL_VERIFICATION_TIMEOUT_SECONDS", 86400
+)
+EMAIL_VERIFICATION_RESEND_MAX = _env_int("EMAIL_VERIFICATION_RESEND_MAX", 5)
+EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
+    "EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS", 3600
+)
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it

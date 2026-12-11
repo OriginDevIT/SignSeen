@@ -1304,8 +1304,9 @@ def test_login_claims_previously_anonymous_documents():
     anon = APIClient()
     doc_id = upload_document(anon, email="claim@example.com").json()["document"]["id"]
     assert Document.objects.get(pk=doc_id).owner is None
-    # ...then the sender creates an account with the same email: the
-    # document is claimed and appears on their dashboard.
+    # ...then the sender creates an account with the same email.
+    # Claiming waits for email verification (#309): signup alone
+    # claims nothing, verification claims the document.
     client = APIClient()
     token = client.post(
         "/api/auth/signup/",
@@ -1313,6 +1314,15 @@ def test_login_claims_previously_anonymous_documents():
         format="json",
     ).json()["token"]
     client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+    assert Document.objects.get(pk=doc_id).owner is None
+    account = Account.objects.get(email="claim@example.com")
+    account.email_verified = True
+    account.save(update_fields=["email_verified"])
+    assert client.post(
+        "/api/auth/login/",
+        {"email": "claim@example.com", "password": "longpassword1"},
+        format="json",
+    ).status_code == 200
     assert Document.objects.get(pk=doc_id).owner is not None
     body = client.get("/api/documents/mine/").json()
     assert [d["id"] for d in body["documents"]] == [doc_id]

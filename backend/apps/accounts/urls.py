@@ -4,6 +4,12 @@ from . import sso_views, views
 
 urlpatterns = [
     path("signup/", views.signup, name="account-signup"),
+    path("verify-email/", views.verify_email, name="account-verify-email"),
+    path(
+        "verify-email/resend/",
+        views.resend_verification_email,
+        name="account-verify-email-resend",
+    ),
     path("login/", views.login, name="account-login"),
     path("login/two-step/", views.login_two_step, name="account-login-two-step"),
     path("google/", views.google_login, name="account-google-login"),

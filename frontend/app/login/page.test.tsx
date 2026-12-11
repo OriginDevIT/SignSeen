@@ -58,6 +58,7 @@ describe("LoginPage two-step sign-in (#264)", () => {
     alerts_enabled: true,
     billing_status: "active" as const,
     two_step_enabled: true,
+  email_verified: true,
   };
 
   async function submitPassword() {

@@ -79,6 +79,7 @@ describe("SsoCallbackPage (#263)", () => {
         alerts_enabled: true,
         billing_status: "active",
         two_step_enabled: true,
+  email_verified: true,
       },
     });
     goTo("?challenge_token=challenge-1");
