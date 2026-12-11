@@ -106,6 +106,10 @@ SIGNUP_RATE_WINDOW_SECONDS = _env_int("SIGNUP_RATE_WINDOW_SECONDS", 3600)
 AUTH_TOKEN_MAX_AGE_SECONDS = _env_int(
     "AUTH_TOKEN_MAX_AGE_SECONDS", 30 * 24 * 3600
 )
+# Password reset link lifetime (#343): 24 hours, matching the reset
+# email text. Pinned here so a framework default change cannot
+# silently move the real lifetime away from the stated one.
+PASSWORD_RESET_TIMEOUT = 86400
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
