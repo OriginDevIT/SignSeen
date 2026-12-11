@@ -8,9 +8,8 @@
 #     --env-file .env.prod up --build -d
 #
 # See docs/self-hosting.md for the full walkthrough, the daily cron
-# jobs, and the backup routine. Note: the Caddyfile reads the hostname
-# from a variable still named STAGING_DOMAIN (it predates this file);
-# the caddy service below maps DOMAIN onto it.
+# jobs, and the backup routine. The Caddyfile reads the hostname
+# from DOMAIN, the same variable this overlay uses throughout.
 
 services:
   api:
@@ -70,7 +69,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      STAGING_DOMAIN: ${DOMAIN:?set DOMAIN in .env.prod}
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.prod}
     restart: unless-stopped
     depends_on:
       - api
