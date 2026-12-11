@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: pip install -r backend/requirements.txt
+        run: pip install -r backend/requirements-dev.txt
       - name: Install LibreOffice (DOCX->PDF conversion, mirrors Dockerfile)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer
       - name: Run tests
