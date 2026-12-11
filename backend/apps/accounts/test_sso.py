@@ -109,9 +109,12 @@ def _claims(**overrides):
 
 
 def _redirect_params(response):
-    """The query parameters of a redirect Location."""
+    """The fragment parameters of a redirect Location (#334). The
+    query string must stay empty - tokens never ride in it."""
     location = response["Location"]
-    return urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
+    parsed = urllib.parse.urlparse(location)
+    assert parsed.query == ""
+    return urllib.parse.parse_qs(parsed.fragment)
 
 
 def _stub_provider_calls(monkeypatch, identity=None, token="id-token"):
@@ -525,14 +528,33 @@ def test_verify_id_token_accepts_valid_token(provider):
     }
 
 
-def test_verify_id_token_accepts_missing_email_verified(provider):
+def test_verify_id_token_rejects_missing_email_verified(provider):
+    # Account creation, linking, and claiming key on the email
+    # address (#334): an absent claim is not an assertion.
     key = _mint_key()
     claims = _claims()
     del claims["email_verified"]
     token = _mint_token(key, claims)
-    assert verify_id_token(provider, token, jwks=_jwks(key))["email"] == (
-        "sso@example.com"
-    )
+    with pytest.raises(SsoError):
+        verify_id_token(provider, token, nonce="nonce-1", jwks=_jwks(key))
+
+
+def test_verify_id_token_requires_nonce(provider):
+    key = _mint_key()
+    token = _mint_token(key, _claims())
+    # No nonce supplied for the request: no bypass.
+    with pytest.raises(SsoError):
+        verify_id_token(provider, token, jwks=_jwks(key))
+    with pytest.raises(SsoError):
+        verify_id_token(provider, token, nonce=None, jwks=_jwks(key))
+    with pytest.raises(SsoError):
+        verify_id_token(provider, token, nonce="", jwks=_jwks(key))
+    # A token without a nonce claim never matches.
+    claims = _claims()
+    del claims["nonce"]
+    token = _mint_token(key, claims)
+    with pytest.raises(SsoError):
+        verify_id_token(provider, token, nonce="nonce-1", jwks=_jwks(key))
 
 
 @pytest.mark.parametrize(
@@ -561,7 +583,7 @@ def test_verify_id_token_rejects_wrong_key(provider):
     other_key = _mint_key()
     token = _mint_token(key, _claims())
     with pytest.raises(SsoError):
-        verify_id_token(provider, token, jwks=_jwks(other_key))
+        verify_id_token(provider, token, nonce="nonce-1", jwks=_jwks(other_key))
 
 
 def test_verify_id_token_rejects_tampered_payload(provider):
@@ -575,6 +597,7 @@ def test_verify_id_token_rejects_tampered_payload(provider):
         verify_id_token(
             provider,
             f"{header}.{tampered_payload}.{signature}",
+            nonce="nonce-1",
             jwks=_jwks(key),
         )
 
@@ -583,7 +606,7 @@ def test_verify_id_token_rejects_non_rs256(provider):
     key = _mint_key()
     token = _mint_token(key, _claims(), alg="HS256")
     with pytest.raises(SsoError):
-        verify_id_token(provider, token, jwks=_jwks(key))
+        verify_id_token(provider, token, nonce="nonce-1", jwks=_jwks(key))
 
 
 # ---------------------------------------------------------------------------

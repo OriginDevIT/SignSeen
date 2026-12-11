@@ -36,14 +36,16 @@ afterEach(() => {
 
 describe("SsoCallbackPage (#263)", () => {
   it("stores the session token and goes to the dashboard", async () => {
-    goTo("?token=session-token-1");
+    goTo("#token=session-token-1");
     render(<SsoCallbackPage />);
     await waitFor(() => expect(mockedSetAuthToken).toHaveBeenCalledWith("session-token-1"));
     expect(push).toHaveBeenCalledWith("/dashboard");
+    // The fragment is cleared from history once read (#334).
+    expect(window.location.hash).toBe("");
   });
 
   it("shows the error the backend carried back, with a way back to log in", async () => {
-    goTo("?error=sign-in+did+not+complete+-+try+again");
+    goTo("#error=sign-in+did+not+complete+-+try+again");
     render(<SsoCallbackPage />);
     await waitFor(() =>
       expect(
@@ -82,7 +84,7 @@ describe("SsoCallbackPage (#263)", () => {
   email_verified: true,
       },
     });
-    goTo("?challenge_token=challenge-1");
+    goTo("#challenge_token=challenge-1");
     render(<SsoCallbackPage />);
     await waitFor(() =>
       expect(screen.getByPlaceholderText("6-digit code")).toBeTruthy()

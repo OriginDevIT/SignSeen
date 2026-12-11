@@ -5,7 +5,9 @@ The flow is a browser redirect flow, not a JSON API: the login page
 links out to ``sso/login/``, the provider sends the browser back to
 ``sso/callback/``, and the callback redirects on to the frontend
 callback page (``/login/sso``) carrying either a session token, a
-two-step challenge token, or an error message. Tokens never appear
+two-step challenge token, or an error message in the URL fragment
+(#334) - fragments stay in the browser, out of history-synced query
+strings, proxy logs, and referrer headers. Tokens never appear
 in a page body, and the error text is a short generic message - the
 detail stays in the server log, so a failed sign-in never leaks
 provider internals to the browser.
@@ -53,9 +55,12 @@ def _callback_url(request) -> str:
 
 def _frontend_callback(**params) -> HttpResponseRedirect:
     """Redirect to the frontend SSO callback page with the given
-    query parameters (token, challenge_token, or error)."""
-    query = urllib.parse.urlencode(params)
-    return HttpResponseRedirect(f"{settings.FRONTEND_URL}/login/sso?{query}")
+    parameters (token, challenge_token, or error) in the URL
+    fragment (#334), never the query string."""
+    fragment = urllib.parse.urlencode(params)
+    return HttpResponseRedirect(
+        f"{settings.FRONTEND_URL}/login/sso#{fragment}"
+    )
 
 
 def _fail(message: str) -> HttpResponseRedirect:
