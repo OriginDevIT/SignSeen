@@ -57,7 +57,7 @@ const PENDING_DOC: DocumentInfo = {
 const SIGNED_DOC: DocumentInfo = {
   ...PENDING_DOC,
   status: "signed",
-  signed_file: "/media/signed.pdf",
+  signed_file: "/api/documents/doc-1/files/signed/?download_token=tok",
   signing_url: null,
   sessions: [{ ...PENDING_DOC.sessions![0], status: "signed" }],
 };
@@ -162,7 +162,7 @@ describe("TrackDocumentPage navigation", () => {
     mockedGetDocument.mockResolvedValue({
       ...PENDING_DOC,
       status: "signed",
-      signed_file: "/media/signed.pdf",
+      signed_file: "/api/documents/doc-1/files/signed/?download_token=tok",
       signing_url: null,
       sessions: [
         { ...PENDING_DOC.sessions![0], status: "signed" },
@@ -187,7 +187,7 @@ describe("TrackDocumentPage navigation", () => {
     mockedGetDocument.mockResolvedValue({
       ...PENDING_DOC,
       status: "signed",
-      signed_file: "/media/signed.pdf",
+      signed_file: "/api/documents/doc-1/files/signed/?download_token=tok",
       signing_url: null,
       sessions: [
         { ...PENDING_DOC.sessions![0], status: "signed", signed_at: signedAt },
@@ -247,7 +247,7 @@ describe("TrackDocumentPage navigation", () => {
     mockedGetDocument.mockResolvedValue({
       ...PENDING_DOC,
       status: "signed",
-      signed_file: "/media/signed.pdf",
+      signed_file: "/api/documents/doc-1/files/signed/?download_token=tok",
       signing_url: null,
       sessions: [
         { ...PENDING_DOC.sessions![0], status: "signed" },
@@ -259,7 +259,7 @@ describe("TrackDocumentPage navigation", () => {
       name: "Download signed PDF",
     });
     // The real mediaUrl prepends the API base in this test env.
-    expect(link.getAttribute("href")).toContain("/media/signed.pdf");
+    expect(link.getAttribute("href")).toContain("/api/documents/doc-1/files/signed/?download_token=tok");
     expect(link.hasAttribute("download")).toBe(true);
     expect(link.getAttribute("target")).toBeNull();
   });

@@ -405,7 +405,7 @@ export default function SigningCeremony({
         const s = await getSession(token);
         if (cancelled || s.status !== "signed") return;
         const [doc, trail] = await Promise.all([
-          getDocument(s.document),
+          getDocument(s.document, null, token),
           getSessionEvents(token),
         ]);
         if (cancelled) return;

@@ -256,7 +256,7 @@ describe("sessionDocumentUrl", () => {
 describe("mediaUrl", () => {
   it("returns null for null and absolutizes relative paths", () => {
     expect(mediaUrl(null)).toBeNull();
-    expect(mediaUrl("/media/signed/x.pdf")).toContain("/media/signed/x.pdf");
+    expect(mediaUrl("/api/documents/doc-1/files/signed/?download_token=tok")).toContain("/api/documents/doc-1/files/signed/?download_token=tok");
   });
 });
 
@@ -683,7 +683,7 @@ describe("updateBranding", () => {
       jsonResponse({
         brand_name: "Acme Legal",
         brand_color: "",
-        brand_logo: "/media/branding/logo.png",
+        brand_logo: "/api/auth/branding/acct-1/logo/",
       })
     );
     const logo = new File(["png-bytes"], "logo.png", { type: "image/png" });

@@ -12,6 +12,16 @@ urlpatterns = [
         name="document-detail",
     ),
     path(
+        "documents/<uuid:doc_id>/files/<str:kind>/",
+        views.document_file,
+        name="document-file",
+    ),
+    path(
+        "documents/<uuid:doc_id>/sessions/<uuid:session_id>/evidence/<str:kind>/",
+        views.session_evidence,
+        name="session-evidence",
+    ),
+    path(
         "documents/<uuid:doc_id>/send/",
         views.send_document,
         name="document-send",

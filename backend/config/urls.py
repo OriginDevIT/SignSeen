@@ -1,7 +1,8 @@
-from django.conf import settings
-from django.conf.urls.static import static
 from django.urls import include, path
 
+# Stored files are served only by the authorized API endpoints
+# (#308) - there is no public media route in any mode, DEBUG
+# included.
 urlpatterns = [
     path("api/", include("apps.core.urls")),
     path("api/auth/", include("apps.accounts.urls")),
@@ -10,6 +11,3 @@ urlpatterns = [
     path("api/", include("apps.signing.urls")),
     path("api/v1/", include("apps.publicapi.urls")),
 ]
-
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

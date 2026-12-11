@@ -15,10 +15,8 @@
 		}
 	}
 
-	handle_path /media/* {
-		root * /srv/media
-		file_server
-	}
+	# Stored files are served by the API after an authorization
+	# check (#308); there is no public media route.
 
 	handle {
 		reverse_proxy web:3000

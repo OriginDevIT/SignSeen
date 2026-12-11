@@ -1040,7 +1040,7 @@ describe("SignPage signed-PDF download (#122)", () => {
         title: "Contract",
         status: "signed",
         sender_email: "owner@example.com",
-        signed_file: "/media/signed.pdf",
+        signed_file: "/api/documents/doc-1/files/signed/?download_token=tok",
         signing_mode: "parallel",
         photo_required: false,
         signing_url: null,
@@ -1098,7 +1098,7 @@ describe("SignPage signed-PDF download (#122)", () => {
     const link = await screen.findByRole("link", {
       name: "Download signed PDF",
     });
-    expect(link.getAttribute("href")).toBe("/media/signed.pdf");
+    expect(link.getAttribute("href")).toBe("/api/documents/doc-1/files/signed/?download_token=tok");
     expect(link.hasAttribute("download")).toBe(true);
     expect(link.getAttribute("target")).toBeNull();
   });

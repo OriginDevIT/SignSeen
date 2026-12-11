@@ -47,6 +47,15 @@ from rest_framework.response import Response
 from apps.core.authentication import OptionalTokenAuthentication
 from apps.webhooks.events import emit_event_after_commit
 
+from .file_access import (
+    DOCUMENT_FILE_KINDS,
+    EVIDENCE_KINDS,
+    ORIGINAL,
+    PHOTO,
+    SIGNED,
+    download_token_valid,
+    user_has_file_access,
+)
 from .hashing import next_event_hash, record_event, verify_chain
 from .convert import ConversionError, convert_office_to_pdf, render_url_to_pdf
 from .limits import (
@@ -175,6 +184,47 @@ def _is_draft_editor(request, doc) -> bool:
 
 def _is_owner(request, doc) -> bool:
     return request.user.is_authenticated and doc.owner_id == request.user.pk
+
+
+def _holds_draft_token(request, doc) -> bool:
+    """True when the caller presents the document's draft token.
+    The token is the anonymous sender's credential and stays valid
+    after send (the reminders endpoint treats it the same way), so
+    it authorizes file downloads at any status."""
+    token = _draft_token(request)
+    return bool(token) and token == doc.draft_token
+
+
+def _session_token(request) -> str:
+    """A signer session token presented as a header or query
+    parameter, for file-access checks on document payloads and
+    downloads."""
+    return (
+        request.headers.get("X-Session-Token", "")
+        or request.query_params.get("session_token", "")
+    ).strip()
+
+
+def _session_for_token(request, doc):
+    """The document's session matching the presented session token,
+    or None."""
+    token = _session_token(request)
+    if not token:
+        return None
+    return doc.sessions.filter(token=token).first()
+
+
+def _has_document_file_access(request, doc) -> bool:
+    """File-download authorization (#308): the owner, the
+    draft-token holder, a signer session token for the document, or
+    an account that signed it. A signed download token is checked
+    separately by the download endpoints, scoped per file."""
+    return (
+        _is_owner(request, doc)
+        or _holds_draft_token(request, doc)
+        or _session_for_token(request, doc) is not None
+        or user_has_file_access(request.user, doc)
+    )
 
 
 def _photo_required(data, account) -> bool:
@@ -450,7 +500,9 @@ def create_document(request):
     )
     doc.original_file.save(f"document-{doc.id}.pdf", ContentFile(pdf_bytes))
     return Response(
-        DocumentSerializer(doc, context={"show_draft_token": True}).data,
+        DocumentSerializer(
+            doc, context={"show_draft_token": True, "file_access": True}
+        ).data,
         status=status.HTTP_201_CREATED,
     )
 
@@ -513,7 +565,9 @@ def create_document_from_url(request):
     )
     doc.original_file.save(f"document-{doc.id}.pdf", ContentFile(pdf_bytes))
     return Response(
-        DocumentSerializer(doc, context={"show_draft_token": True}).data,
+        DocumentSerializer(
+            doc, context={"show_draft_token": True, "file_access": True}
+        ).data,
         status=status.HTTP_201_CREATED,
     )
 
@@ -592,7 +646,11 @@ def document_detail(request, doc_id):
     if request.method == "GET":
         data = DocumentSerializer(
             doc,
-            context={"request": request, "show_draft_token": show_token},
+            context={
+                "request": request,
+                "show_draft_token": show_token,
+                "file_access": _has_document_file_access(request, doc),
+            },
         ).data
         if not _is_owner(request, doc):
             data.pop("signing_url", None)
@@ -667,8 +725,80 @@ def document_detail(request, doc_id):
     doc.save()
     return Response(
         DocumentSerializer(
-            doc, context={"request": request, "show_draft_token": True}
+            doc,
+            context={
+                "request": request,
+                "show_draft_token": True,
+                "file_access": True,
+            },
         ).data
+    )
+
+
+@api_view(["GET"])
+@authentication_classes([OptionalTokenAuthentication])
+def document_file(request, doc_id, kind):
+    """Download a document PDF (#308): the original upload or the
+    sealed file. Authorization is per file - a signed download
+    token scoped to this file, the owner, the draft-token holder, a
+    signer session token for the document, or an account that
+    signed it. Everyone else gets 403, including anonymous callers
+    who know the document UUID from the tracking URL."""
+    if kind not in DOCUMENT_FILE_KINDS:
+        return _error("unknown file kind", 404)
+    doc = get_object_or_404(Document, pk=doc_id)
+    token = request.query_params.get("download_token", "")
+    if not download_token_valid(token, doc.id, kind) and not (
+        _has_document_file_access(request, doc)
+    ):
+        return _error("file access requires authorization", 403)
+    field = doc.original_file if kind == ORIGINAL else doc.signed_file
+    if not field:
+        return _error("file is not available", 404)
+    try:
+        handle = field.open("rb")
+    except (FileNotFoundError, OSError):
+        return _error("file is not available", 404)
+    if kind == SIGNED:
+        filename = f"{doc.title} (signed).pdf"
+    else:
+        filename = doc.original_filename or f"{doc.title}.pdf"
+    return FileResponse(
+        handle, content_type="application/pdf", filename=filename,
+        as_attachment=True,
+    )
+
+
+@api_view(["GET"])
+@authentication_classes([OptionalTokenAuthentication])
+def session_evidence(request, doc_id, session_id, kind):
+    """Download one session's evidence image (#308): the witness
+    photo or the drawn signature stored at submit time.
+    Authorization is narrower than the document PDFs - a signed
+    download token scoped to this session and kind, the owner, the
+    draft-token holder, or that session's own signer token. Another
+    signer's token does not open this session's evidence."""
+    if kind not in EVIDENCE_KINDS:
+        return _error("unknown evidence kind", 404)
+    doc = get_object_or_404(Document, pk=doc_id)
+    session = get_object_or_404(SigningSession, pk=session_id, document=doc)
+    token = request.query_params.get("download_token", "")
+    signer = _session_for_token(request, doc)
+    authorized = (
+        download_token_valid(token, doc.id, kind, session.id)
+        or _is_owner(request, doc)
+        or _holds_draft_token(request, doc)
+        or (signer is not None and signer.id == session.id)
+    )
+    if not authorized:
+        return _error("file access requires authorization", 403)
+    filename = "photo.png" if kind == PHOTO else "signature.png"
+    path = os.path.join(settings.MEDIA_ROOT, "sessions", str(session.id), filename)
+    if not os.path.isfile(path):
+        return _error("file is not available", 404)
+    return FileResponse(
+        open(path, "rb"), content_type="image/png", filename=filename,
+        as_attachment=True,
     )
 
 
@@ -803,7 +933,11 @@ def send_document(request, doc_id):
         {
             "document": DocumentSerializer(
                 doc,
-                context={"request": request, "show_draft_token": True},
+                context={
+                    "request": request,
+                    "show_draft_token": True,
+                    "file_access": True,
+                },
             ).data,
             "sessions": SigningSessionSerializer(sessions, many=True).data,
         },
@@ -1616,7 +1750,9 @@ def submit_signature(request, token):
         {
             "status": "signed",
             "document_final": document_final,
-            "document": DocumentSerializer(doc).data,
+            "document": DocumentSerializer(
+                doc, context={"file_access": True}
+            ).data,
             "audit_seal": sealed.hash if sealed is not None else submitted.hash,
             "chain_valid": verify_chain(session),
         }

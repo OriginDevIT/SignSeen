@@ -192,7 +192,9 @@ def test_branding_premium_patch_persists_name_color_and_logo():
         "/api/auth/branding/", {"brand_logo": logo}, format="multipart"
     )
     assert response.status_code == 200
-    assert "branding/" in response.json()["brand_logo"]
+    assert response.json()["brand_logo"] == (
+        f"/api/auth/branding/{account.id}/logo/"
+    )
     account.refresh_from_db()
     assert account.brand_logo.name.startswith("branding/")
     # The name/color set earlier survive a logo-only PATCH.

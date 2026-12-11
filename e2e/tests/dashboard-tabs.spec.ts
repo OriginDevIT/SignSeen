@@ -36,7 +36,7 @@ test("dashboard tabs: draft row downloads and deletes from the Draft tab", async
   await expect(row.getByText(title)).toBeVisible();
   // The draft downloads the original upload.
   const download = row.getByRole("link", { name: "Download" });
-  expect(await download.getAttribute("href")).toContain("/media/originals/");
+  expect(await download.getAttribute("href")).toContain("/files/original/");
   expect(await download.getAttribute("download")).toBeTruthy();
 
   // Delete asks first, then removes the row.
@@ -72,7 +72,7 @@ test("dashboard tabs: sent document shows in In Progress with download and delet
   await expect(row).toBeVisible();
   await expect(row.getByText(title)).toBeVisible();
   const download = row.getByRole("link", { name: "Download" });
-  expect(await download.getAttribute("href")).toContain("/media/originals/");
+  expect(await download.getAttribute("href")).toContain("/files/original/");
   expect(await download.getAttribute("download")).toBeTruthy();
   // #250: a counterparty's signing link is never shown to the sender,
   // so the pending row has no copy-link button for this signer.

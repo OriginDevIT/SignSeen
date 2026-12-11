@@ -1,6 +1,13 @@
 from django.conf import settings
 from rest_framework import serializers
 
+from .file_access import (
+    ORIGINAL,
+    SIGNED,
+    brand_logo_url,
+    document_file_url,
+    user_has_file_access,
+)
 from .models import (
     AuditEvent,
     Document,
@@ -97,6 +104,14 @@ class SigningReminderSerializer(serializers.ModelSerializer):
 class DocumentSerializer(serializers.ModelSerializer):
     sessions = SessionSummarySerializer(many=True, read_only=True)
     signing_url = serializers.SerializerMethodField()
+    # Stored files are never exposed as media paths (#308): these
+    # fields carry a short-lived signed download link, and only for
+    # callers with file access - the owner, an account that signed
+    # the document, or a caller the view verified (draft-token or
+    # signer-session holder, flagged as file_access in the context).
+    # Everyone else gets null.
+    original_file = serializers.SerializerMethodField()
+    signed_file = serializers.SerializerMethodField()
     # The draft token (#89) is a credential: it is exposed only when
     # the view sets show_draft_token in the serializer context (draft
     # creation, or a detail read by the owner / token holder). List
@@ -134,6 +149,23 @@ class DocumentSerializer(serializers.ModelSerializer):
         if data.get("draft_token") is None:
             data.pop("draft_token", None)
         return data
+
+    def _has_file_access(self, obj) -> bool:
+        if self.context.get("file_access"):
+            return True
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request is not None else None
+        return user_has_file_access(user, obj)
+
+    def get_original_file(self, obj) -> str | None:
+        if not obj.original_file or not self._has_file_access(obj):
+            return None
+        return document_file_url(obj.id, ORIGINAL)
+
+    def get_signed_file(self, obj) -> str | None:
+        if not obj.signed_file or not self._has_file_access(obj):
+            return None
+        return document_file_url(obj.id, SIGNED)
 
     def get_draft_token(self, obj) -> str | None:
         if self.context.get("show_draft_token"):
@@ -265,7 +297,7 @@ class SigningSessionSerializer(serializers.ModelSerializer):
         return {
             "name": owner.brand_name or "",
             "color": owner.brand_color or "",
-            "logo": owner.brand_logo.url if owner.brand_logo else None,
+            "logo": brand_logo_url(owner),
         }
 
 

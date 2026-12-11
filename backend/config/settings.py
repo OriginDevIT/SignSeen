@@ -327,6 +327,8 @@ SSO_HTTP_TIMEOUT_SECONDS = _env_int("SSO_HTTP_TIMEOUT_SECONDS", 10)
 # (Object storage like GCS comes with the hosted deployment; local disk is
 # the self-host default.)
 MEDIA_ROOT = BASE_DIR / "media"
+# Storage-internal only (#308): files under MEDIA_ROOT are served
+# by authorized API endpoints, never at MEDIA_URL.
 MEDIA_URL = "/media/"
 
 # Public base URL of the Next.js web app, used to build signing links.

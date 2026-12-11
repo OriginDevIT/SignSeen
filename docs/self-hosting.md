@@ -154,6 +154,14 @@ either fails loudly instead of serving with development defaults.
 
 Built into the app:
 
+- **Stored files require authorization.** Original and sealed PDFs,
+  witness photos, and signature images are served by the API only to
+  the document owner, the draft-token holder, a signer session for
+  the document, or through a short-lived signed download link issued
+  in payloads to those callers. There is no public media route; the
+  only public stored file is a brand logo, which signers see in the
+  ceremony. Direct `/media/...` links from older versions stop
+  working.
 - **URL→PDF intake and webhook delivery are SSRF-guarded.** Any URL
   the server is asked to render, and any webhook receiver it is
   asked to POST to, must resolve only to public addresses
