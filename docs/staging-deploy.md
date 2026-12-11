@@ -25,7 +25,10 @@ testing; if it's sluggish, bump to `e2-small` (~$13/mo).
 ## 2. Point DNS at it
 
 Add an A record: `staging.getsignseen.com` → the VM's external IP.
-(Use a different hostname here only if you change `STAGING_DOMAIN`.)
+(Use a different hostname here only if you change `DOMAIN` in
+`.env.staging`. An existing `.env.staging` that still sets the legacy
+`STAGING_DOMAIN` name keeps working: the staging overlay falls back
+to it when `DOMAIN` is unset.)
 
 ## 3. Prepare the VM
 

@@ -14,9 +14,11 @@ services:
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in .env.staging}
       DJANGO_DEBUG: "0"
-      DJANGO_ALLOWED_HOSTS: ${STAGING_DOMAIN:?set STAGING_DOMAIN in .env.staging}
+      # DOMAIN is the hostname variable; STAGING_DOMAIN is the
+      # legacy name and still works as a fallback in .env.staging.
+      DJANGO_ALLOWED_HOSTS: ${DOMAIN:-${STAGING_DOMAIN}}
       DATABASE_URL: postgres://signseen:signseen@db:5432/signseen
-      FRONTEND_URL: https://${STAGING_DOMAIN}
+      FRONTEND_URL: https://${DOMAIN:-${STAGING_DOMAIN}}
       # Billing (issue #36 follow-up): without these passthroughs the
       # Stripe values in .env.staging never reach the app.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
@@ -56,7 +58,7 @@ services:
 
   web:
     environment:
-      NEXT_PUBLIC_API_URL: https://${STAGING_DOMAIN}
+      NEXT_PUBLIC_API_URL: https://${DOMAIN:-${STAGING_DOMAIN}}
       NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
       NEXT_PUBLIC_GHL_CHAT_WIDGET_ID: ${NEXT_PUBLIC_GHL_CHAT_WIDGET_ID:-}
     restart: unless-stopped
@@ -75,7 +77,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      STAGING_DOMAIN: ${STAGING_DOMAIN:?set STAGING_DOMAIN in .env.staging}
+      DOMAIN: ${DOMAIN:-${STAGING_DOMAIN}}
     restart: unless-stopped
     depends_on:
       - api
