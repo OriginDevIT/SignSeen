@@ -54,9 +54,12 @@ listed under "Webhook delivery log" below.
 
 ## What the audit trail does not cover - Current (as gaps)
 
-- **No login or account audit log.** Sign-ins, password changes,
-  API-key creation/revocation/rotation, and two-step setup or
-  disable are not written to any log (see `09-gaps.md`, G5).
+- **Login and account events go to the security log, not the
+  audit chain.** Sign-ins, password changes, API-key
+  creation/revocation/rotation, and two-step changes are written
+  as structured security events (`backend/apps/core/security_log.py`),
+  but that log is plain application logging: no hash chain, no
+  retention, no alerting (see `09-gaps.md`, G5).
 - **Reminders write no audit events.** `SigningReminder` rows are
   the reminder record; the audit chain covers the ceremony itself
   (`backend/apps/signing/models.py`, `SigningReminder` docstring).
@@ -67,10 +70,11 @@ listed under "Webhook delivery log" below.
   (`backend/apps/signing/management/commands/cleanup_expired.py`).
 - **The chain is per session, not per document or per account.**
   There is no cross-session or account-level chain.
-- **No structured application logging.** There is no `LOGGING`
-  setting in `backend/config/settings.py`; operational errors
-  surface through the console (and, with the default email backend,
-  mail is printed to the server log). See `09-gaps.md`, G2.
+- **Security events are structured; log routing is not
+  configured.** Security events are emitted as structured log
+  records, but there is no `LOGGING` setting in
+  `backend/config/settings.py` configuring routing or retention,
+  and nothing alerts on them. See `09-gaps.md`, G2.
 
 ## Webhook delivery log - Current
 

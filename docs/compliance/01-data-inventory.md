@@ -109,15 +109,16 @@ audit payload, not the location.
   signed in and to run the ceremony
   (`frontend/app/privacy/page.tsx`).
 - **No admin audit trail.** Sign-ins, password changes, API-key
-  creation/revocation, and two-step changes are not written to any
-  audit log (see `09-gaps.md`, G5).
+  creation/revocation, and two-step changes are written to the
+  structured security log, which is not a tamper-evident audit
+  trail (see `09-gaps.md`, G5).
 
 ## Where it lives
 
 | Store | Contents | Location |
 | --- | --- | --- |
 | Database | All tables above | Postgres when `DATABASE_URL` is set (all compose stacks: Postgres 16, `docker-compose.yml`); SQLite file `backend/db.sqlite3` is the no-`DATABASE_URL` default for local runs (`backend/config/settings.py`). |
-| Media volume | Originals, sealed PDFs, field images, witness photos, brand logos | `MEDIA_ROOT` (`backend/media`); the `media` named volume in the compose stacks, mounted at `/app/media` on the API and served read-only at `/srv/media` by Caddy. |
+| Media volume | Originals, sealed PDFs, field images, witness photos, brand logos | `MEDIA_ROOT` (`backend/media`); the `media` named volume in the compose stacks, mounted at `/app/media` on the API; files are served by the API after an authorization check, with no public media route. |
 | Cache (Redis) | Rate-limit counters, login-failure counters, two-step challenge tokens | Redis service in the compose stacks, `redis://redis:6379/0`; run with `--save '' --appendonly no`, i.e. no persistence (`docker-compose.yml`). Cache contents are reconstructable and expire on their own. |
 | Browser | Sender API token in `localStorage`; draft token and post-send confirmation in `sessionStorage` | `frontend/lib/api.ts`. See `03-access-controls.md`. |
 | Email | Transactional mail (invites, signed copies, alerts, reminders, password resets) | Sent through the operator's SMTP account when configured; with no SMTP configured the default backend prints mail to the API server log (`backend/config/settings.py`, `EMAIL_BACKEND` default). |
