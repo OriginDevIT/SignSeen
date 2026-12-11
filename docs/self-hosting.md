@@ -11,6 +11,38 @@ getsignseen.com.
 > server, Next dev mode, a throwaway secret). Never expose it to the
 > internet as-is; always layer `docker-compose.prod.yml` on top.
 
+## License: GPL-3.0 and hosting
+
+SignSeen is licensed under the GNU General Public License v3.0
+(GPL-3.0); the full text is in `LICENSE` at the repository root.
+What that means for a self-hosted install, in plain terms:
+
+- **Running it is unrestricted.** Hosting SignSeen for an
+  organization, for clients, or as a paid service is allowed.
+  Letting people use the software over a network does not by
+  itself trigger copyleft obligations: GPL-3.0 has no
+  network-use clause, so network users of a hosted install are
+  not owed the source code merely for using it.
+- **Modifying it privately is unrestricted.** Changes made for a
+  deployment and kept within the organization carry no
+  publication obligation.
+- **Distributing modified versions triggers copyleft.** Giving
+  someone a copy of SignSeen, modified or not - an installable
+  package, a container image, a fork handed to a client - is
+  distribution. Distributed copies stay under GPL-3.0, and the
+  corresponding source code, including modifications, must be
+  made available to the recipients under GPL-3.0 terms, with
+  license notices kept intact.
+- **No warranty.** The software is provided as-is, without
+  warranty of any kind, and the license limits liability as
+  stated in `LICENSE`. Operating a deployment - backups,
+  updates, data protection duties toward its users - is the
+  operator's responsibility.
+
+This section is a plain-language summary, not legal advice, and
+it does not replace the license text. Questions about a specific
+distribution model belong with a lawyer who knows the facts.
+
 ## 1. Prerequisites
 
 - A Linux host (2 GB RAM minimum; the LibreOffice/WeasyPrint intake

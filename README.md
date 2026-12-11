@@ -273,8 +273,9 @@ npm run dev
 
 ## Contributing
 
-Pull requests welcome. CI runs the backend and frontend test suites on every
-PR - please keep them green.
+Pull requests welcome. Development setup, running tests, and the
+issue and pull-request process are in [CONTRIBUTING.md](CONTRIBUTING.md).
+CI runs the backend and frontend test suites on every PR.
 
 ## License
 
