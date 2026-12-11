@@ -437,6 +437,60 @@ describe("stale sender token handling", () => {
     });
     expect(getAuthToken()).toBeNull();
   });
+
+  it("a 401 Token expired clears the token and routes to login (#337)", async () => {
+    const { myDashboard, getAuthToken, setAuthToken } = await import("./api");
+    const assign = vi.fn();
+    let stored: string | null = null;
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => (k === "signseen_token" ? stored : null),
+        setItem: (k: string, v: string) => {
+          if (k === "signseen_token") stored = v;
+        },
+        removeItem: (k: string) => {
+          if (k === "signseen_token") stored = null;
+        },
+      },
+      location: { pathname: "/dashboard", assign },
+    });
+    setAuthToken("expired-token");
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ detail: "Token expired - sign in again." }, 401)
+    );
+    await expect(myDashboard()).rejects.toMatchObject({ status: 401 });
+    expect(getAuthToken()).toBeNull();
+    expect(assign).toHaveBeenCalledWith("/login");
+  });
+
+  it("a credential-check 401 keeps the token and stays put (#337)", async () => {
+    const { disableTwoStep, getAuthToken, setAuthToken } = await import(
+      "./api"
+    );
+    const assign = vi.fn();
+    let stored: string | null = null;
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => (k === "signseen_token" ? stored : null),
+        setItem: (k: string, v: string) => {
+          if (k === "signseen_token") stored = v;
+        },
+        removeItem: (k: string) => {
+          if (k === "signseen_token") stored = null;
+        },
+      },
+      location: { pathname: "/profile", assign },
+    });
+    setAuthToken("live-token");
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ error: "invalid verification code" }, 401)
+    );
+    await expect(disableTwoStep({ code: "000000" })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(getAuthToken()).toBe("live-token");
+    expect(assign).not.toHaveBeenCalled();
+  });
 });
 
 describe("setSignerEmail", () => {

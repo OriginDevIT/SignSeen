@@ -21,10 +21,11 @@ from django.conf import settings
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+
+from apps.core.authentication import issue_token
 
 from .models import Account, SsoIdentity, SsoProvider
 from .sso import (
@@ -185,7 +186,7 @@ def sso_callback(request):
         return _frontend_callback(
             challenge_token=issue_challenge(account.id)
         )
-    token, _ = Token.objects.get_or_create(user=account)
+    token = issue_token(account)
     return _frontend_callback(token=token.key)
 
 
