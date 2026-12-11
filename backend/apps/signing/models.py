@@ -27,6 +27,12 @@ class Document(models.Model):
         PENDING = "pending", "Pending"
         SIGNED = "signed", "Signed"
         EXPIRED = "expired", "Expired"
+        # Voided by the sender through the public API (#260): a draft
+        # or a pending document only. Its sessions are expired with
+        # it, so no signing link survives; signed sessions stay signed
+        # as history. Cancelled documents never count toward the
+        # pending or draft limits (those filter on their own status).
+        CANCELLED = "cancelled", "Cancelled"
 
     class Source(models.TextChoices):
         UPLOAD = "upload", "Upload"
@@ -67,6 +73,16 @@ class Document(models.Model):
     # Set at send time, premium senders only; default off, and
     # documents sent before this shipped keep the optional behaviour.
     photo_required = models.BooleanField(default=False)
+    # Signing deadline (#266): the date by which signers must sign.
+    # A date the sender sets at creation (stored as the end of that
+    # day, UTC); null until send, when it defaults to the sessions'
+    # expiry (30 days out) - the product's existing expiry window.
+    # At send the sessions expire at the deadline, so the deadline
+    # is the hard cutoff, not just a nudge date.
+    signing_deadline = models.DateTimeField(null=True, blank=True)
+    # Automatic reminders (#266): on by default; the sender can turn
+    # them off per document, before or after sending.
+    reminders_enabled = models.BooleanField(default=True)
     # Draft flow (#89): step 1 creates the document as a draft - no
     # sessions, no emails - and the sender refines it (signers, fields)
     # before review + send. The draft token is the anonymous sender's
@@ -160,6 +176,51 @@ class SigningSession(models.Model):
 
     def __str__(self) -> str:
         return f"session {self.id} for {self.document_id} ({self.status})"
+
+
+class SigningReminder(models.Model):
+    """One automatic reminder email sent to a signer (#266).
+
+    The sender's history: each row is one milestone email for one
+    session, so re-runs never resend a milestone and the sender can
+    see exactly who was reminded, when, and for which milestone. A
+    reminder is not a signature event: it writes no audit event and
+    emits no webhook event - the audit chain covers the ceremony
+    itself, and this table is the reminder record.
+
+    Milestones are days before the document's signing deadline:
+    "7d", "3d", "1d". A milestone whose due date already passed when
+    the document was sent (a deadline less than 7 days out, say) is
+    skipped, never backfilled.
+    """
+
+    class Milestone(models.TextChoices):
+        SEVEN_DAYS = "7d", "7 days before"
+        THREE_DAYS = "3d", "3 days before"
+        ONE_DAY = "1d", "1 day before"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        SigningSession, related_name="reminders", on_delete=models.CASCADE
+    )
+    milestone = models.CharField(max_length=8, choices=Milestone.choices)
+    # Address the email went to, snapshotted at send time: the
+    # session's signer_email can change later (completion step), and
+    # the history must show where the reminder actually went.
+    sent_to = models.EmailField()
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sent_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "milestone"],
+                name="unique_reminder_per_session_milestone",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.milestone} reminder to {self.sent_to} @ {self.sent_at.isoformat()}"
 
 
 class DocumentField(models.Model):

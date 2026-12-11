@@ -1,6 +1,6 @@
 # Self-hosting SignSeen
 
-SignSeen is AGPL-3.0 open source. This guide runs the production stack -
+SignSeen is GPL-3.0 open source. This guide runs the production stack -
 Django API behind **gunicorn**, the Next.js app as a **production build**,
 Postgres, Redis (shared cache for the verify rate limiter and the
 login-failure counter), and Caddy for automatic HTTPS - on one Linux host
@@ -55,7 +55,7 @@ the app, with a valid certificate once Caddy finishes provisioning
 
 ## 4. Schedule the daily jobs
 
-Three management commands keep the data lifecycle honest. Run them from
+Four management commands keep the data lifecycle honest. Run them from
 cron on the host (times are examples):
 
 ```cron
@@ -63,8 +63,12 @@ cron on the host (times are examples):
 15 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py cleanup_expired
 # Expiring-soon alerts for premium senders
 30 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py send_expiry_alerts
+# Signing-deadline reminders (7d, 3d, 1d before the deadline; docs/deadlines-and-reminders.md)
+0 * * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py send_signing_reminders
 # Billing lifecycle: suspended 180d -> expired; expired 180d -> documents purged
 45 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py enforce_billing_lifecycle
+# Webhook retries: failed deliveries retry with backoff (docs/webhooks.md)
+* * * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py process_webhook_retries
 ```
 
 ### Announcing a terms change

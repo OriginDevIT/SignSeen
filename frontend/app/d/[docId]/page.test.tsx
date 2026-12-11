@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { Suspense } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import TrackDocumentPage from "./page";
 import {
   getDocument,
+  getDocumentReminders,
+  setRemindersEnabled,
   verifyStoredDocument,
   type DocumentInfo,
 } from "../../../lib/api";
@@ -15,11 +17,15 @@ vi.mock("../../../lib/api", async (importOriginal) => {
   return {
     ...actual,
     getDocument: vi.fn(),
+    getDocumentReminders: vi.fn(),
+    setRemindersEnabled: vi.fn(),
     verifyStoredDocument: vi.fn(),
   };
 });
 
 const mockedGetDocument = vi.mocked(getDocument);
+const mockedGetDocumentReminders = vi.mocked(getDocumentReminders);
+const mockedSetRemindersEnabled = vi.mocked(setRemindersEnabled);
 const mockedVerifyStoredDocument = vi.mocked(verifyStoredDocument);
 
 const PENDING_DOC: DocumentInfo = {
@@ -27,9 +33,12 @@ const PENDING_DOC: DocumentInfo = {
   title: "Test document",
   status: "pending",
   sender_email: "sender@example.com",
+  original_file: null,
   signed_file: null,
   signing_mode: "parallel",
   photo_required: false,
+  signing_deadline: "2026-12-20T23:59:59Z",
+  reminders_enabled: true,
   signing_url: "https://example.com/s/token-1",
   sessions: [
     {
@@ -75,6 +84,12 @@ function renderPage() {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+});
+
+// Reminder history is sender-only: by default the endpoint 403s,
+// so the section stays hidden unless a test opts in.
+beforeEach(() => {
+  mockedGetDocumentReminders.mockRejectedValue(new Error("forbidden"));
 });
 
 describe("TrackDocumentPage branding", () => {
@@ -324,6 +339,71 @@ describe("TrackDocumentPage verify button (#212)", () => {
     await waitFor(() =>
       expect(document.body.textContent).toContain(
         "You can only validate one document per minute."
+      )
+    );
+  });
+});
+
+describe("TrackDocumentPage deadline and reminders (#266)", () => {
+  it("shows the signing deadline on a pending document", async () => {
+    mockedGetDocument.mockResolvedValue(PENDING_DOC);
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByText("Signing deadline")).toBeTruthy()
+    );
+    expect(document.body.textContent).toContain("12/20/2026");
+  });
+
+  it("hides the reminder section when the sender cannot see it", async () => {
+    mockedGetDocument.mockResolvedValue(PENDING_DOC);
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByText("Signing deadline")).toBeTruthy()
+    );
+    expect(screen.queryByText("Reminders")).toBeNull();
+  });
+
+  it("shows reminder history and toggles reminders off", async () => {
+    mockedGetDocument.mockResolvedValue(PENDING_DOC);
+    mockedGetDocumentReminders.mockResolvedValue({
+      document_id: "doc-1",
+      reminders_enabled: true,
+      signing_deadline: "2026-12-20T23:59:59Z",
+      reminders: [
+        {
+          id: "rem-1",
+          session_id: "sess-1",
+          signer_name: "Signer One",
+          signer_email: "signer@example.com",
+          milestone: "7d",
+          sent_to: "signer@example.com",
+          sent_at: "2026-12-13T10:00:00Z",
+        },
+      ],
+    });
+    mockedSetRemindersEnabled.mockResolvedValue({
+      document_id: "doc-1",
+      reminders_enabled: false,
+    });
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByText("Reminders")).toBeTruthy()
+    );
+    expect(document.body.textContent).toContain("7 days before");
+    const toggle = screen.getByRole("checkbox", {
+      name: /Send automatic reminders/,
+    });
+    expect(toggle).toBeTruthy();
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(mockedSetRemindersEnabled).toHaveBeenCalledWith(
+        "doc-1",
+        false,
+        null
       )
     );
   });

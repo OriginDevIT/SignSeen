@@ -8,23 +8,40 @@ import SigningLinkPanel from "../../components/SigningLinkPanel";
 import UpgradeAction from "../../components/UpgradeAction";
 import {
   ApiError,
+  WEBHOOK_EVENT_TYPES,
+  createApiKey,
+  createWebhook,
   deleteDocument,
+  deleteWebhook,
   getAuthToken,
   getBranding,
+  listApiKeys,
+  listWebhookDeliveries,
+  listWebhooks,
   logout,
   mediaUrl,
   myAccount,
   myDashboard,
   openBillingPortal,
+  revokeApiKey,
+  rotateApiKey,
+  rotateWebhookSecret,
   setAlertsEnabled,
   pauseBilling,
   resumeBilling,
   startCheckout,
   updateBranding,
+  updateWebhook,
   type AccountInfo,
+  type ApiKeyCreated,
+  type ApiKeyInfo,
   type BrandingInfo,
   type DashboardData,
   type DocumentInfo,
+  type WebhookDeliveryInfo,
+  type WebhookEndpointCreated,
+  type WebhookEndpointInfo,
+  type WebhookEventType,
 } from "../../lib/api";
 
 function mb(bytes: number): string {
@@ -108,6 +125,36 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<DocTab>("in-progress");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
+  const [newKeyName, setNewKeyName] = useState("");
+  // The full key, shown once after creation or rotation - the server
+  // never returns it again.
+  const [createdKey, setCreatedKey] = useState<ApiKeyCreated | null>(null);
+  const [apiKeysMsg, setApiKeysMsg] = useState("");
+  const [busyApiKeys, setBusyApiKeys] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
+  // Webhooks (#261): endpoints that receive signed document events.
+  const [webhooks, setWebhooks] = useState<WebhookEndpointInfo[]>([]);
+  const [newWebhookUrl, setNewWebhookUrl] = useState("");
+  const [newWebhookEvents, setNewWebhookEvents] = useState<WebhookEventType[]>(
+    [...WEBHOOK_EVENT_TYPES]
+  );
+  // The full signing secret, shown once after creation or rotation.
+  const [createdWebhook, setCreatedWebhook] =
+    useState<WebhookEndpointCreated | null>(null);
+  const [webhooksMsg, setWebhooksMsg] = useState("");
+  const [busyWebhooks, setBusyWebhooks] = useState(false);
+  const [confirmDeleteEndpointId, setConfirmDeleteEndpointId] = useState<
+    string | null
+  >(null);
+  const [busyEndpointId, setBusyEndpointId] = useState<string | null>(null);
+  const [deliveriesEndpointId, setDeliveriesEndpointId] = useState<
+    string | null
+  >(null);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryInfo[]>([]);
+  const [deliveriesMsg, setDeliveriesMsg] = useState("");
+  const [busyDeliveries, setBusyDeliveries] = useState(false);
 
   useEffect(() => {
     if (!getAuthToken()) {
@@ -120,12 +167,16 @@ export default function DashboardPage() {
         // parallel instead of one after another: the page renders
         // nothing until account and dashboard resolve, so the
         // sequential version paid a full round trip per call.
-        const [acct, d, b] = await Promise.all([
+        const [acct, d, b, keys, hooks] = await Promise.all([
           myAccount(),
           myDashboard(),
           // Branding is a settings extra; a failure here shouldn't
           // take down the whole dashboard.
           getBranding().catch(() => null),
+          // API keys likewise: a failure loads an empty list.
+          listApiKeys().catch(() => []),
+          // Webhooks likewise: a failure loads an empty list.
+          listWebhooks().catch(() => []),
         ]);
         setAccount(acct);
         setDash(d);
@@ -134,6 +185,8 @@ export default function DashboardPage() {
           setBrandName(b.brand_name);
           setBrandColor(b.brand_color);
         }
+        setApiKeys(keys);
+        setWebhooks(hooks);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           router.replace("/login");
@@ -233,6 +286,172 @@ export default function DashboardPage() {
       setBrandingMsg(err instanceof Error ? err.message : "Could not save branding");
     } finally {
       setBusyBranding(false);
+    }
+  };
+
+  // API keys (#260): the raw key is shown once, at creation or
+  // rotation - the list below carries the prefix only.
+  const createKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setApiKeysMsg("");
+    setCreatedKey(null);
+    setBusyApiKeys(true);
+    try {
+      const created = await createApiKey(newKeyName.trim());
+      setApiKeys((prev) => [created, ...prev]);
+      setCreatedKey(created);
+      setNewKeyName("");
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not create key");
+    } finally {
+      setBusyApiKeys(false);
+    }
+  };
+
+  const revokeKey = async (keyId: string) => {
+    setApiKeysMsg("");
+    setBusyKeyId(keyId);
+    try {
+      const revoked = await revokeApiKey(keyId);
+      setApiKeys((prev) =>
+        prev.map((k) => (k.id === keyId ? revoked : k))
+      );
+      setConfirmRevokeId(null);
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not revoke key");
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
+
+  const rotateKey = async (keyId: string) => {
+    setApiKeysMsg("");
+    setCreatedKey(null);
+    setBusyKeyId(keyId);
+    try {
+      const created = await rotateApiKey(keyId);
+      setCreatedKey(created);
+      // The old key is revoked server-side: reload the list so it
+      // shows revoked instead of staying active here.
+      setApiKeys(await listApiKeys());
+    } catch (err) {
+      setApiKeysMsg(err instanceof Error ? err.message : "Could not rotate key");
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
+
+  // Webhooks (#261): the raw signing secret is shown once, at
+  // creation or rotation - the list below carries the prefix only.
+  const toggleNewWebhookEvent = (event: WebhookEventType) => {
+    setNewWebhookEvents((prev) =>
+      prev.includes(event)
+        ? prev.filter((e) => e !== event)
+        : [...prev, event]
+    );
+  };
+
+  const createWebhookEndpoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWebhooksMsg("");
+    setCreatedWebhook(null);
+    setBusyWebhooks(true);
+    try {
+      const created = await createWebhook(
+        newWebhookUrl.trim(),
+        newWebhookEvents
+      );
+      setWebhooks((prev) => [created, ...prev]);
+      setCreatedWebhook(created);
+      setNewWebhookUrl("");
+      setNewWebhookEvents([...WEBHOOK_EVENT_TYPES]);
+    } catch (err) {
+      setWebhooksMsg(
+        err instanceof Error ? err.message : "Could not create endpoint"
+      );
+    } finally {
+      setBusyWebhooks(false);
+    }
+  };
+
+  const deleteWebhookEndpoint = async (endpointId: string) => {
+    setWebhooksMsg("");
+    setBusyEndpointId(endpointId);
+    try {
+      await deleteWebhook(endpointId);
+      setWebhooks((prev) => prev.filter((w) => w.id !== endpointId));
+      setConfirmDeleteEndpointId(null);
+      if (deliveriesEndpointId === endpointId) {
+        setDeliveriesEndpointId(null);
+        setDeliveries([]);
+      }
+    } catch (err) {
+      setWebhooksMsg(
+        err instanceof Error ? err.message : "Could not delete endpoint"
+      );
+    } finally {
+      setBusyEndpointId(null);
+    }
+  };
+
+  const rotateWebhook = async (endpointId: string) => {
+    setWebhooksMsg("");
+    setCreatedWebhook(null);
+    setBusyEndpointId(endpointId);
+    try {
+      const created = await rotateWebhookSecret(endpointId);
+      setCreatedWebhook(created);
+      setWebhooks(await listWebhooks());
+    } catch (err) {
+      setWebhooksMsg(
+        err instanceof Error ? err.message : "Could not rotate secret"
+      );
+    } finally {
+      setBusyEndpointId(null);
+    }
+  };
+
+  const toggleWebhookEndpoint = async (
+    endpoint: WebhookEndpointInfo
+  ) => {
+    setWebhooksMsg("");
+    setBusyEndpointId(endpoint.id);
+    try {
+      const updated = await updateWebhook(endpoint.id, {
+        is_active: !endpoint.is_active,
+      });
+      setWebhooks((prev) =>
+        prev.map((w) => (w.id === endpoint.id ? updated : w))
+      );
+    } catch (err) {
+      setWebhooksMsg(
+        err instanceof Error
+          ? err.message
+          : "Could not update endpoint"
+      );
+    } finally {
+      setBusyEndpointId(null);
+    }
+  };
+
+  const showDeliveries = async (endpointId: string) => {
+    if (deliveriesEndpointId === endpointId) {
+      setDeliveriesEndpointId(null);
+      setDeliveries([]);
+      return;
+    }
+    setDeliveriesMsg("");
+    setBusyDeliveries(true);
+    try {
+      const log = await listWebhookDeliveries(endpointId);
+      setDeliveries(log.deliveries);
+      setDeliveriesEndpointId(endpointId);
+    } catch (err) {
+      setDeliveriesMsg(
+        err instanceof Error ? err.message : "Could not load deliveries"
+      );
+    } finally {
+      setBusyDeliveries(false);
     }
   };
 
@@ -495,6 +714,332 @@ export default function DashboardPage() {
             </p>
           )}
         </div>
+      </div>
+
+      <div style={card}>
+        <h2 style={{ margin: "0 0 0.25rem", fontSize: "1.15rem" }}>API keys</h2>
+        <p style={{ opacity: 0.65, margin: "0 0 1rem", fontSize: "0.9rem" }}>
+          Keys for the versioned public API (/api/v1/) - see the
+          OpenAPI documentation in the repository (docs/openapi.yaml).
+          A key acts as your account, so keep it secret. The full key
+          is shown once, when created or rotated.
+        </p>
+        {createdKey && (
+          <div
+            style={{
+              border: "1px solid #fbbf24",
+              background: "#fffbeb",
+              borderRadius: "0.5rem",
+              padding: "0.75rem",
+              marginBottom: "1rem",
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+              Copy this key now - it cannot be shown again.
+            </div>
+            <code
+              style={{
+                display: "block",
+                wordBreak: "break-all",
+                marginTop: "0.5rem",
+                fontSize: "0.9rem",
+              }}
+            >
+              {createdKey.key}
+            </code>
+            <button
+              onClick={() => setCreatedKey(null)}
+              style={{ ...ghost, marginTop: "0.75rem" }}
+            >
+              Done
+            </button>
+          </div>
+        )}
+        <form
+          onSubmit={createKey}
+          style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+        >
+          <input
+            type="text"
+            value={newKeyName}
+            onChange={(e) => setNewKeyName(e.target.value)}
+            placeholder="Key name, e.g. CI runner"
+            aria-label="New API key name"
+            style={{ flex: 1, minWidth: "12rem", padding: "0.6rem 0.7rem", border: "1px solid #d1d5db", borderRadius: 8, fontSize: "1rem" }}
+          />
+          <button type="submit" disabled={busyApiKeys || !newKeyName.trim()} style={button}>
+            {busyApiKeys ? "Creating…" : "Create key"}
+          </button>
+        </form>
+        {apiKeysMsg && (
+          <p style={{ color: "#b91c1c", margin: "0.75rem 0 0", fontSize: "0.9rem" }}>{apiKeysMsg}</p>
+        )}
+        {apiKeys.length === 0 ? (
+          <p style={{ opacity: 0.6, margin: "1rem 0 0", fontSize: "0.9rem" }}>
+            No API keys yet.
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "1rem" }}>
+            {apiKeys.map((k) => (
+              <div
+                key={k.id}
+                data-testid={`api-key-row-${k.id}`}
+                style={{ border: "1px solid #e5e7eb", borderRadius: "0.5rem", padding: "0.75rem" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+                  <div style={{ fontWeight: 600 }}>{k.name}</div>
+                  <div style={{ fontSize: "0.85rem", opacity: 0.6 }}>
+                    {k.revoked_at ? "revoked" : "active"}
+                  </div>
+                </div>
+                <div style={{ fontSize: "0.85rem", opacity: 0.6, marginTop: "0.25rem" }}>
+                  {k.key_prefix}… · created {new Date(k.created_at).toLocaleString()}
+                  {k.last_used_at
+                    ? ` · last used ${new Date(k.last_used_at).toLocaleString()}`
+                    : " · never used"}
+                </div>
+                {!k.revoked_at && (
+                  <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <button
+                      onClick={() => rotateKey(k.id)}
+                      disabled={busyKeyId === k.id}
+                      style={ghost}
+                    >
+                      {busyKeyId === k.id ? "…" : "Rotate"}
+                    </button>
+                    {confirmRevokeId === k.id ? (
+                      <>
+                        <span style={{ fontSize: "0.9rem" }}>
+                          Revoke this key? It stops working immediately.
+                        </span>
+                        <button
+                          onClick={() => revokeKey(k.id)}
+                          disabled={busyKeyId === k.id}
+                          style={ghost}
+                        >
+                          {busyKeyId === k.id ? "Revoking…" : "Confirm revoke"}
+                        </button>
+                        <button
+                          onClick={() => setConfirmRevokeId(null)}
+                          disabled={busyKeyId === k.id}
+                          style={ghost}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => setConfirmRevokeId(k.id)} style={ghost}>
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={card}>
+        <h2 style={{ margin: "0 0 0.25rem", fontSize: "1.15rem" }}>Webhooks</h2>
+        <p style={{ opacity: 0.65, margin: "0 0 1rem", fontSize: "0.9rem" }}>
+          Signed notifications for document events (sent, viewed, signed,
+          completed, declined, expired) - see docs/webhooks.md in the
+          repository. Every delivery carries an HMAC signature header
+          over the payload plus a timestamp, so your receiver can
+          verify it and reject replays. The full signing secret is
+          shown once, when created or rotated.
+        </p>
+        {createdWebhook && (
+          <div
+            style={{
+              border: "1px solid #fbbf24",
+              background: "#fffbeb",
+              borderRadius: "0.5rem",
+              padding: "0.75rem",
+              marginBottom: "1rem",
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+              Copy this signing secret now - it cannot be shown again.
+            </div>
+            <code
+              style={{
+                display: "block",
+                wordBreak: "break-all",
+                marginTop: "0.5rem",
+                fontSize: "0.9rem",
+              }}
+            >
+              {createdWebhook.secret}
+            </code>
+            <button
+              onClick={() => setCreatedWebhook(null)}
+              style={{ ...ghost, marginTop: "0.75rem" }}
+            >
+              Done
+            </button>
+          </div>
+        )}
+        <form
+          onSubmit={createWebhookEndpoint}
+          style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}
+        >
+          <input
+            type="url"
+            value={newWebhookUrl}
+            onChange={(e) => setNewWebhookUrl(e.target.value)}
+            placeholder="Endpoint URL, e.g. https://example.com/hooks/signseen"
+            aria-label="New webhook endpoint URL"
+            style={{ flex: 1, padding: "0.6rem 0.7rem", border: "1px solid #d1d5db", borderRadius: 8, fontSize: "1rem" }}
+          />
+          <div
+            style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}
+            role="group"
+            aria-label="Subscribed events"
+          >
+            {WEBHOOK_EVENT_TYPES.map((event) => (
+              <label
+                key={event}
+                style={{ fontSize: "0.9rem", display: "flex", gap: "0.35rem", alignItems: "center" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={newWebhookEvents.includes(event)}
+                  onChange={() => toggleNewWebhookEvent(event)}
+                />
+                {event}
+              </label>
+            ))}
+          </div>
+          <div>
+            <button
+              type="submit"
+              disabled={
+                busyWebhooks ||
+                !newWebhookUrl.trim() ||
+                newWebhookEvents.length === 0
+              }
+              style={button}
+            >
+              {busyWebhooks ? "Creating…" : "Create endpoint"}
+            </button>
+          </div>
+        </form>
+        {webhooksMsg && (
+          <p style={{ color: "#b91c1c", margin: "0.75rem 0 0", fontSize: "0.9rem" }}>{webhooksMsg}</p>
+        )}
+        {webhooks.length === 0 ? (
+          <p style={{ opacity: 0.6, margin: "1rem 0 0", fontSize: "0.9rem" }}>
+            No webhook endpoints yet.
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "1rem" }}>
+            {webhooks.map((w) => (
+              <div
+                key={w.id}
+                data-testid={`webhook-row-${w.id}`}
+                style={{ border: "1px solid #e5e7eb", borderRadius: "0.5rem", padding: "0.75rem" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+                  <div style={{ fontWeight: 600, wordBreak: "break-all" }}>{w.url}</div>
+                  <div style={{ fontSize: "0.85rem", opacity: 0.6 }}>
+                    {w.is_active ? "active" : "disabled"}
+                  </div>
+                </div>
+                <div style={{ fontSize: "0.85rem", opacity: 0.6, marginTop: "0.25rem" }}>
+                  {w.secret_prefix}… · {w.events.join(", ")}
+                  {w.consecutive_failures > 0 &&
+                    ` · ${w.consecutive_failures} failed ${w.consecutive_failures === 1 ? "attempt" : "attempts"} in a row`}
+                  {w.disabled_at &&
+                    ` · disabled ${new Date(w.disabled_at).toLocaleString()}`}
+                </div>
+                <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    onClick={() => rotateWebhook(w.id)}
+                    disabled={busyEndpointId === w.id}
+                    style={ghost}
+                  >
+                    {busyEndpointId === w.id ? "…" : "Rotate secret"}
+                  </button>
+                  <button
+                    onClick={() => toggleWebhookEndpoint(w)}
+                    disabled={busyEndpointId === w.id}
+                    style={ghost}
+                  >
+                    {w.is_active ? "Disable" : "Enable"}
+                  </button>
+                  <button
+                    onClick={() => showDeliveries(w.id)}
+                    disabled={busyDeliveries}
+                    style={ghost}
+                  >
+                    {deliveriesEndpointId === w.id
+                      ? "Hide deliveries"
+                      : "Deliveries"}
+                  </button>
+                  {confirmDeleteEndpointId === w.id ? (
+                    <>
+                      <span style={{ fontSize: "0.9rem" }}>
+                        Delete this endpoint? Its delivery log goes with it.
+                      </span>
+                      <button
+                        onClick={() => deleteWebhookEndpoint(w.id)}
+                        disabled={busyEndpointId === w.id}
+                        style={ghost}
+                      >
+                        {busyEndpointId === w.id ? "Deleting…" : "Confirm delete"}
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteEndpointId(null)}
+                        disabled={busyEndpointId === w.id}
+                        style={ghost}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button onClick={() => setConfirmDeleteEndpointId(w.id)} style={ghost}>
+                      Delete
+                    </button>
+                  )}
+                </div>
+                {deliveriesEndpointId === w.id && (
+                  <div style={{ marginTop: "0.75rem", borderTop: "1px solid #e5e7eb", paddingTop: "0.75rem" }}>
+                    {deliveriesMsg && (
+                      <p style={{ color: "#b91c1c", margin: "0 0 0.5rem", fontSize: "0.9rem" }}>{deliveriesMsg}</p>
+                    )}
+                    {deliveries.length === 0 ? (
+                      <p style={{ opacity: 0.6, margin: 0, fontSize: "0.9rem" }}>
+                        No deliveries yet.
+                      </p>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                        {deliveries.map((d) => (
+                          <div
+                            key={d.id}
+                            style={{ fontSize: "0.85rem", border: "1px solid #e5e7eb", borderRadius: "0.375rem", padding: "0.5rem" }}
+                          >
+                            <div>
+                              <strong>{d.event_type}</strong> · {d.status} ·{" "}
+                              {d.attempts} {d.attempts === 1 ? "attempt" : "attempts"}
+                              {d.last_status_code !== null &&
+                                ` · HTTP ${d.last_status_code}`}
+                            </div>
+                            <div style={{ opacity: 0.6 }}>
+                              {new Date(d.created_at).toLocaleString()}
+                              {d.last_error && ` · ${d.last_error}`}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {dash.documents.length === 0 ? (

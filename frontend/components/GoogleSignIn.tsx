@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { loginWithGoogle } from "../lib/api";
+import { completeTwoStepLogin, loginWithGoogle } from "../lib/api";
 
 /** Google Identity Services, loaded from Google's CDN at runtime.
  * Minimal surface: just what initialize/renderButton need. */
@@ -43,6 +43,35 @@ export default function GoogleSignIn({
   const containerRef = useRef<HTMLDivElement>(null);
   const startedRef = useRef(false);
   const [failed, setFailed] = useState(false);
+  // Second step of sign-in for a two-step account (#264): Google
+  // verifies the first factor, the challenge token is redeemed here
+  // with a TOTP code (or a recovery code).
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  const submitSecondStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!challengeToken) return;
+    setLocalError("");
+    setBusy(true);
+    try {
+      await completeTwoStepLogin(
+        challengeToken,
+        useRecoveryCode
+          ? { recovery_code: code.trim() }
+          : { code: code.trim() }
+      );
+      router.push("/dashboard");
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Verification failed"
+      );
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!CLIENT_ID || startedRef.current) return;
@@ -63,7 +92,13 @@ export default function GoogleSignIn({
             return;
           }
           loginWithGoogle(response.credential)
-            .then(() => router.push("/dashboard"))
+            .then((result) => {
+              if ("two_step_required" in result) {
+                setChallengeToken(result.challenge_token);
+              } else {
+                router.push("/dashboard");
+              }
+            })
             .catch((err) =>
               onError?.(
                 err instanceof Error ? err.message : "Google sign-in failed"
@@ -96,6 +131,72 @@ export default function GoogleSignIn({
   }, [router, onError]);
 
   if (!CLIENT_ID || failed) return null;
+
+  if (challengeToken) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+        <p style={{ opacity: 0.6, margin: 0, fontSize: "0.9rem" }}>
+          Two-step authentication is on for this account. Enter the code
+          from your authenticator app.
+        </p>
+        <form
+          onSubmit={submitSecondStep}
+          style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}
+        >
+          <input
+            type="text"
+            required
+            placeholder={useRecoveryCode ? "Recovery code" : "6-digit code"}
+            autoComplete="one-time-code"
+            inputMode={useRecoveryCode ? "text" : "numeric"}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            style={{
+              padding: "0.7rem",
+              fontSize: "1rem",
+              border: "1px solid #ccc",
+              borderRadius: "0.375rem",
+              width: "100%",
+              boxSizing: "border-box",
+            }}
+          />
+          {localError && (
+            <p style={{ color: "#b91c1c", margin: 0 }}>{localError}</p>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            style={{
+              padding: "0.8rem",
+              fontSize: "1.05rem",
+              border: "none",
+              borderRadius: "0.375rem",
+              background: "#2563eb",
+              color: "#fff",
+              cursor: "pointer",
+            }}
+          >
+            {busy ? "Verifying…" : "Verify and log in"}
+          </button>
+        </form>
+        <p style={{ fontSize: "0.9rem", opacity: 0.7, margin: 0 }}>
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              setUseRecoveryCode(!useRecoveryCode);
+              setCode("");
+              setLocalError("");
+            }}
+          >
+            {useRecoveryCode
+              ? "Use an authenticator code instead"
+              : "Lost your authenticator? Use a recovery code"}
+          </a>
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div>

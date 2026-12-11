@@ -1,0 +1,413 @@
+# Deploy to DigitalOcean button template for SignSeen (#282).
+#
+# App Platform reads this file when a deployer clicks the Deploy to
+# DigitalOcean button in the README. It holds the same spec as
+# .do/app.yaml, nested under `spec:` with `git:` sources (the button
+# template format - see docs/digitalocean.md). Keep the two files in
+# sync: every service, job, database, and environment variable here
+# must match .do/app.yaml, except the `github:` / `git:` source
+# blocks. The button only creates dev databases, so this template
+# provisions the $7 development Postgres; for a managed Postgres
+# cluster, create it first and deploy from .do/app.yaml instead.
+#
+# Environment variables listed here with a placeholder value are
+# prompted at app creation: DJANGO_SECRET_KEY and NEXT_PUBLIC_API_URL
+# must both be replaced with real values (see .do/app.yaml).
+#
+spec:
+  name: signseen
+  region: nyc
+  services:
+    - name: api
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      http_port: 8000
+      instance_count: 1
+      # Shared CPU, 1 GB RAM: the DOC/DOCX and HTML-to-PDF converters
+      # are the hungry part of the API. Raise the size if conversions
+      # run out of memory; see docs/digitalocean.md for the cost.
+      instance_size_slug: apps-s-1vcpu-1gb
+      run_command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 180
+      # The edge routes /api/* here with the prefix kept, so the API
+      # sees its own paths (/api/health/, /api/auth/, ...). The web
+      # service below takes every other path.
+      routes:
+        - path: /api
+          preserve_path_prefix: true
+      health_check:
+        http_path: /api/health/
+        initial_delay_seconds: 30
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        # Optional. Paste a managed Valkey (Redis) connection string
+        # here; blank means the per-process cache fallback, under
+        # which the verify rate limiter and the login-failure counter
+        # count per gunicorn worker instead of sharing one count.
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        # Generate once per app and keep it: the jobs below read the
+        # same value, so stored webhook and two-step secrets decrypt
+        # identically everywhere. Replace the placeholder before the
+        # first deploy - the app must never run with it.
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: DJANGO_DEBUG
+          scope: RUN_TIME
+          value: "0"
+        # TLS terminates at the DigitalOcean edge; trust its forwarded proto.
+        - key: DJANGO_BEHIND_TLS_PROXY
+          scope: RUN_TIME
+          value: "1"
+        - key: DJANGO_HSTS_SECONDS
+          scope: RUN_TIME
+          value: "31536000"
+        # Links in emails point at the web app, which shares this app's
+        # domain. The API defaults to http://localhost:3000, which puts
+        # localhost in every emailed link.
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+        # The web app shares this app's domain, so browsers call the
+        # API same-origin. The API defaults to
+        # http://localhost:3000,http://127.0.0.1:3000 only, so browsers
+        # block the frontend's calls until the web origin is listed.
+        - key: CORS_ALLOWED_ORIGINS
+          scope: RUN_TIME
+          value: ${APP_URL}
+        # Mail: blank means the console backend (mail is only logged)
+        # until EMAIL_BACKEND names the SMTP backend. Without SMTP,
+        # signers receive no copies.
+        - key: EMAIL_HOST
+          scope: RUN_TIME
+          value: ""
+        - key: EMAIL_HOST_USER
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: EMAIL_HOST_PASSWORD
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: DEFAULT_FROM_EMAIL
+          scope: RUN_TIME
+          value: ""
+        # Billing: blank means free-tier only (billing endpoints
+        # answer 503). For premium, set live keys and one Price ID per
+        # plan, and register the webhook endpoint
+        # ${APP_URL}/api/billing/webhook/ in the Stripe dashboard.
+        - key: STRIPE_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: STRIPE_PUBLISHABLE_KEY
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_PRICE_ID_MONTHLY
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_PRICE_ID_ANNUAL
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_WEBHOOK_SECRET
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        # Google sign-in: same Google OAuth client ID as
+        # NEXT_PUBLIC_GOOGLE_CLIENT_ID on the web service. Blank means
+        # password-only sign-in.
+        - key: GOOGLE_OAUTH_CLIENT_ID
+          scope: RUN_TIME
+          value: ""
+
+    - name: web
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /frontend
+      dockerfile_path: Dockerfile
+      http_port: 3000
+      instance_count: 1
+      # Shared CPU, 512 MB RAM. Next.js server rendering is tight on
+      # less; see docs/digitalocean.md for the cost.
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: npm run start
+      routes:
+        - path: /
+      health_check:
+        http_path: /
+        initial_delay_seconds: 10
+      envs:
+        # Baked into the built site, so this must name the real API
+        # origin before the first build - and the API origin here is
+        # this app's own domain (the edge routes /api/* to the API
+        # service). The value is a placeholder until the app exists:
+        # set it to https://<your-app>.ondigitalocean.app after
+        # creation, then redeploy this service. Bindable variables
+        # (${APP_URL}) are not available to Dockerfile builds, so the
+        # spec cannot fill this in by itself. frontend/Dockerfile
+        # declares these names as ARG so the build arguments reach
+        # `npm run build`.
+        - key: NEXT_PUBLIC_API_URL
+          scope: BUILD_TIME
+          value: https://<your-app>.ondigitalocean.app
+        # Optional, also build-time values. Empty means unset: no
+        # Google button, no support-chat widget. Set them only if you
+        # provisioned those services, using the same Google OAuth
+        # client ID as GOOGLE_OAUTH_CLIENT_ID on the API service.
+        - key: NEXT_PUBLIC_GOOGLE_CLIENT_ID
+          scope: BUILD_TIME
+          value: ""
+        - key: NEXT_PUBLIC_GHL_CHAT_WIDGET_ID
+          scope: BUILD_TIME
+          value: ""
+
+  jobs:
+    # Migrations run before new code receives traffic; a failed
+    # migration cancels the deploy.
+    - name: migrate
+      kind: PRE_DEPLOY
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py migrate
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+
+    # Daily lifecycle jobs (docs/self-hosting.md section 4). Each job
+    # runs the backend image on its own schedule and carries the API's
+    # environment - including DJANGO_SECRET_KEY, so stored webhook and
+    # two-step secrets decrypt identically. They share the database
+    # and cache, but NOT the API container's disk: App Platform has no
+    # persistent volumes, so the file deletes in cleanup-expired and
+    # enforce-billing-lifecycle no-op from a job container - and the
+    # files themselves are wiped on every API redeploy anyway (see
+    # docs/digitalocean.md Limits). Jobs are billed only while running.
+    - name: cleanup-expired
+      kind: SCHEDULED
+      schedule:
+        cron: "15 3 * * *"
+        time_zone: UTC
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py cleanup_expired
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+
+    - name: send-expiry-alerts
+      kind: SCHEDULED
+      schedule:
+        cron: "30 3 * * *"
+        time_zone: UTC
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py send_expiry_alerts
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+        - key: EMAIL_HOST
+          scope: RUN_TIME
+          value: ""
+        - key: EMAIL_HOST_USER
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: EMAIL_HOST_PASSWORD
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: DEFAULT_FROM_EMAIL
+          scope: RUN_TIME
+          value: ""
+
+    - name: send-signing-reminders
+      kind: SCHEDULED
+      schedule:
+        cron: "0 * * * *"
+        time_zone: UTC
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py send_signing_reminders
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+        - key: EMAIL_HOST
+          scope: RUN_TIME
+          value: ""
+        - key: EMAIL_HOST_USER
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: EMAIL_HOST_PASSWORD
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: DEFAULT_FROM_EMAIL
+          scope: RUN_TIME
+          value: ""
+
+    - name: enforce-billing-lifecycle
+      kind: SCHEDULED
+      schedule:
+        cron: "45 3 * * *"
+        time_zone: UTC
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py enforce_billing_lifecycle
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+        - key: EMAIL_HOST
+          scope: RUN_TIME
+          value: ""
+        - key: EMAIL_HOST_USER
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: EMAIL_HOST_PASSWORD
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: DEFAULT_FROM_EMAIL
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+        - key: STRIPE_PUBLISHABLE_KEY
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_PRICE_ID_MONTHLY
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_PRICE_ID_ANNUAL
+          scope: RUN_TIME
+          value: ""
+        - key: STRIPE_WEBHOOK_SECRET
+          scope: RUN_TIME
+          type: SECRET
+          value: ""
+
+    - name: process-webhook-retries
+      kind: SCHEDULED
+      schedule:
+        # The limit: the self-hosting schedule is every minute, and
+        # App Platform's shortest cron interval is 15 minutes. A
+        # failed delivery still retries - the command attempts every
+        # delivery whose next attempt is due - but its first retry
+        # waits up to 15 minutes instead of a minute (the backoff is
+        # 1m, 5m, 15m, 1h, 6h). Webhook deliveries arrive late on
+        # DigitalOcean, not lost.
+        cron: "*/15 * * * *"
+        time_zone: UTC
+      git:
+        repo_clone_url: https://github.com/OriginDevIT/SignSeen.git
+        branch: main
+      source_dir: /backend
+      dockerfile_path: Dockerfile
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      run_command: python manage.py process_webhook_retries
+      envs:
+        - key: DATABASE_URL
+          scope: RUN_TIME
+          value: ${db.DATABASE_URL}
+        - key: REDIS_URL
+          scope: RUN_TIME
+          value: ""
+        - key: DJANGO_SECRET_KEY
+          scope: RUN_TIME
+          type: SECRET
+          value: replace-with-a-generated-secret-before-deploying
+        - key: FRONTEND_URL
+          scope: RUN_TIME
+          value: ${APP_URL}
+
+  databases:
+    # Development database: 512 MB Postgres, $7 a month, no backups,
+    # deleted if the app is deleted. It is the only database the
+    # Deploy button can create, and it is fine for trying the app
+    # out. For anything real, create a managed Postgres cluster first
+    # and point this entry at it instead (production: true with its
+    # cluster_name) - see docs/digitalocean.md section 0.
+    - name: db
+      engine: PG
+      version: "16"
+      production: false

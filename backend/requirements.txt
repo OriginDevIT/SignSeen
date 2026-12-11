@@ -1,6 +1,7 @@
 asgiref==3.12.1
 brotli==1.2.0
 cffi==2.1.1
+cryptography==50.0.2
 cssselect2==0.10.1
 Django==5.2.18
 djangorestframework==3.18.3
@@ -20,6 +21,7 @@ protobuf==7.36.2
 psutil==7.2.2
 psycopg==3.3.6
 psycopg-binary==3.3.6
+pyotp==2.12.5
 pycparser==3.11
 pydyf==0.13.0
 Pygments==2.21.0

@@ -1,0 +1,56 @@
+# Fly.io configuration for the SignSeen web app (#281).
+#
+# One of two fly.toml files in this repo: this one runs the Next.js
+# web app (frontend/Dockerfile); backend/fly.toml runs the Django API.
+# Deploy from frontend/ with flyctl:
+#
+#   fly launch --copy-config --ha=false   # reuses this file, prompts for the app name
+#   fly deploy --ha=false --build-arg NEXT_PUBLIC_API_URL=https://<api-app>.fly.dev
+#
+# Or launch from the Fly.io dashboard (Launch an App -> From GitHub)
+# and point it at this file. See docs/flyio.md for the full guide,
+# including the first-deploy order: the API app must exist before
+# the web app builds, because NEXT_PUBLIC_API_URL is baked into the
+# built site. The app name below is the default; fly launch prompts
+# for a name and rewrites this file if it is taken.
+
+app = "signseen-web"
+primary_region = "ord"
+
+[build]
+  dockerfile = "Dockerfile"
+
+  [build.args]
+    # Baked into the built site, so it must name the real API app
+    # before the first build. This default matches backend/fly.toml;
+    # change it (or pass --build-arg on the deploy command) if your
+    # API app has a different name. Left at the localhost fallback,
+    # every API call fails. Changing it later needs a redeploy.
+    NEXT_PUBLIC_API_URL = "https://signseen-api.fly.dev"
+    # Optional, also build-time values. Empty means unset: no Google
+    # button, no support-chat widget. Set them here (or with
+    # --build-arg) only if you provisioned those services, using the
+    # same Google OAuth client ID as GOOGLE_OAUTH_CLIENT_ID on the API.
+    NEXT_PUBLIC_GOOGLE_CLIENT_ID = ""
+    NEXT_PUBLIC_GHL_CHAT_WIDGET_ID = ""
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/"
+    protocol = "http"
+    timeout = "5s"
+
+[[vm]]
+  # Shared CPU, 512 MB RAM. Next.js server rendering is tight on
+  # the 256 MB preset, so this app takes one step up; see
+  # docs/flyio.md for the cost.
+  size = "shared-cpu-1x"
+  memory = "512mb"

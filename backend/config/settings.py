@@ -37,6 +37,9 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.signing",
     "apps.billing",
+    "apps.publicapi",
+    "apps.webhooks",
+    "apps.mcpserver",
 ]
 
 MIDDLEWARE = [
@@ -71,6 +74,15 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 # email+IP inside the window before the login endpoint answers 429.
 LOGIN_MAX_FAILED_ATTEMPTS = _env_int("LOGIN_MAX_FAILED_ATTEMPTS", 10)
 LOGIN_FAILURE_WINDOW_SECONDS = _env_int("LOGIN_FAILURE_WINDOW_SECONDS", 900)
+# Two-step authentication (apps.accounts.two_step, #264): a sign-in
+# challenge token (issued after the first factor checks out) lives
+# this long, and allows this many second-factor attempts before it
+# is invalidated and the sign-in must start over. TWO_STEP_ENCRYPTION_KEY,
+# when set, is the Fernet key that encrypts stored TOTP secrets;
+# otherwise the key is derived from SECRET_KEY.
+TWO_STEP_CHALLENGE_TTL_SECONDS = _env_int("TWO_STEP_CHALLENGE_TTL_SECONDS", 600)
+TWO_STEP_MAX_CHALLENGE_ATTEMPTS = _env_int("TWO_STEP_MAX_CHALLENGE_ATTEMPTS", 5)
+TWO_STEP_ENCRYPTION_KEY = os.environ.get("TWO_STEP_ENCRYPTION_KEY", "")
 # SSRF guard escape hatch for local development only (issue #39).
 URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"
 # Public verification rate limiting (#74): 1/min, 7/hour per IP.
@@ -80,6 +92,23 @@ URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"
 VERIFY_RATE_LIMIT_ENABLED = (
     os.environ.get("VERIFY_RATE_LIMIT_ENABLED", "1") == "1"
 )
+# Public API rate limits (#260): per API key, fixed windows in the
+# cache (same pattern as the verify limiter). Env-overridable so a
+# deployment can raise them without a code change.
+API_KEY_RATE_LIMIT_MINUTE = _env_int("API_KEY_RATE_LIMIT_MINUTE", 100)
+API_KEY_RATE_LIMIT_HOUR = _env_int("API_KEY_RATE_LIMIT_HOUR", 5000)
+# Webhook deliveries (#261): seconds a receiver has to answer the
+# first attempt, failed attempts in a row before an endpoint is
+# auto-disabled, and total attempts per delivery (1 initial + 5
+# retries with backoff). WEBHOOK_ENCRYPTION_KEY, when set, is the
+# Fernet key that encrypts stored signing secrets; otherwise the
+# key is derived from SECRET_KEY (see apps.webhooks.crypto).
+WEBHOOK_DELIVERY_TIMEOUT = _env_int("WEBHOOK_DELIVERY_TIMEOUT", 5)
+WEBHOOK_MAX_CONSECUTIVE_FAILURES = _env_int(
+    "WEBHOOK_MAX_CONSECUTIVE_FAILURES", 5
+)
+WEBHOOK_MAX_ATTEMPTS = _env_int("WEBHOOK_MAX_ATTEMPTS", 6)
+WEBHOOK_ENCRYPTION_KEY = os.environ.get("WEBHOOK_ENCRYPTION_KEY", "")
 # Overall bound on a web-page render (issue #64): a slow page must fail
 # with a clean error well before the front proxy gives up (~100s).
 URL_RENDER_TIMEOUT_SECONDS = _env_int("URL_RENDER_TIMEOUT_SECONDS", 60)
@@ -224,6 +253,20 @@ BILLING_PURGE_DAYS = _env_int("BILLING_PURGE_DAYS", 180)
 # password accounts are the only login. The web app uses the same client
 # ID as NEXT_PUBLIC_GOOGLE_CLIENT_ID.
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
+
+# --- Single sign-on via OpenID Connect (#263) ------------------------------
+# Providers are configured in the database (see the
+# configure_sso_provider management command and
+# docs/single-sign-on.md), not here. SSO_ENCRYPTION_KEY, when set,
+# is the Fernet key that encrypts stored OIDC client secrets;
+# otherwise the key is derived from SECRET_KEY (same pattern as
+# two-step and webhook secrets). SSO_STATE_TTL_SECONDS is how long
+# a sign-in attempt may take between the authorization redirect and
+# the callback; SSO_HTTP_TIMEOUT_SECONDS bounds each request to the
+# provider (discovery, JWKS, code exchange).
+SSO_ENCRYPTION_KEY = os.environ.get("SSO_ENCRYPTION_KEY", "")
+SSO_STATE_TTL_SECONDS = _env_int("SSO_STATE_TTL_SECONDS", 600)
+SSO_HTTP_TIMEOUT_SECONDS = _env_int("SSO_HTTP_TIMEOUT_SECONDS", 10)
 
 # File storage for uploads, evidence images, and sealed PDFs.
 # (Object storage like GCS comes with the hosted deployment; local disk is

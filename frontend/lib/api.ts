@@ -23,6 +23,26 @@ export interface SessionSummary {
   signed_at: string | null;
 }
 
+/** One sent deadline reminder (#266): the sender's history of who
+ * was reminded, for which milestone, and when. */
+export interface ReminderInfo {
+  id: string;
+  session_id: string;
+  signer_name: string;
+  signer_email: string;
+  /** Days before the deadline: "7d", "3d", or "1d". */
+  milestone: string;
+  sent_to: string;
+  sent_at: string;
+}
+
+export interface DocumentReminders {
+  document_id: string;
+  reminders_enabled: boolean;
+  signing_deadline: string | null;
+  reminders: ReminderInfo[];
+}
+
 export interface DocumentInfo {
   id: string;
   title: string;
@@ -34,6 +54,13 @@ export interface DocumentInfo {
   signing_mode: "sequential" | "parallel";
   /** Sender option (#73): every signer must attach a witness photo. */
   photo_required: boolean;
+  /** Signing deadline (#266): an ISO datetime, or null until the
+   * document is sent - at send it defaults to the signing links'
+   * 30-day expiry, and the links expire at it. */
+  signing_deadline: string | null;
+  /** Automatic deadline reminders (#266): on by default, switchable
+   * per document before or after sending. */
+  reminders_enabled: boolean;
   /** Step-1 signer list (#89): name/email dicts in signing order.
    * Present on draft payloads (creation, detail, PATCH); the input
    * key for create/PATCH is "signers", the response field is
@@ -290,7 +317,9 @@ export function uploadDocument(
   senderEmail: string,
   signingMode: "sequential" | "parallel" = "sequential",
   photoRequired: boolean = false,
-  signers?: SignerInput[]
+  signers?: SignerInput[],
+  signingDeadline?: string | null,
+  remindersEnabled?: boolean
 ): Promise<DocumentInfo> {
   const form = new FormData();
   form.append("file", file);
@@ -300,6 +329,12 @@ export function uploadDocument(
   form.append("photo_required", String(photoRequired));
   if (signers !== undefined) {
     form.append("signers", JSON.stringify(signers));
+  }
+  if (signingDeadline) {
+    form.append("signing_deadline", signingDeadline);
+  }
+  if (remindersEnabled !== undefined) {
+    form.append("reminders_enabled", String(remindersEnabled));
   }
   return req<DocumentInfo>("/api/documents/", { method: "POST", body: form });
 }
@@ -325,7 +360,9 @@ export function createDocumentFromUrl(
   senderEmail: string,
   signingMode: "sequential" | "parallel" = "sequential",
   photoRequired: boolean = false,
-  signers?: SignerInput[]
+  signers?: SignerInput[],
+  signingDeadline?: string | null,
+  remindersEnabled?: boolean
 ): Promise<DocumentInfo> {
   return req<DocumentInfo>("/api/documents/from-url/", {
     method: "POST",
@@ -337,6 +374,10 @@ export function createDocumentFromUrl(
       signing_mode: signingMode,
       photo_required: photoRequired,
       ...(signers !== undefined ? { signers } : {}),
+      ...(signingDeadline ? { signing_deadline: signingDeadline } : {}),
+      ...(remindersEnabled !== undefined
+        ? { reminders_enabled: remindersEnabled }
+        : {}),
     }),
   });
 }
@@ -360,6 +401,10 @@ export interface DraftPatch {
   signing_mode?: "sequential" | "parallel";
   photo_required?: boolean;
   signers?: SignerInput[];
+  /** Signing deadline (#266): a date (YYYY-MM-DD) or ISO datetime;
+   * empty string clears it back to the default. */
+  signing_deadline?: string | null;
+  reminders_enabled?: boolean;
 }
 
 /** Draft-only (#89): edit a draft's title, signing mode, photo flag
@@ -618,12 +663,21 @@ export interface AccountInfo {
   is_premium: boolean;
   alerts_enabled: boolean;
   billing_status: "active" | "suspended" | "paused" | "expired";
+  /** Two-step authentication (#264): a TOTP second factor is on. */
+  two_step_enabled: boolean;
 }
 
 interface AuthResult {
   token: string;
   account: AccountInfo;
 }
+
+/** A sign-in answer: either the session token, or - for a two-step
+ * account - a challenge token the second factor must be presented
+ * with (see completeTwoStepLogin). */
+export type LoginResult =
+  | AuthResult
+  | { two_step_required: true; challenge_token: string };
 
 export async function signup(
   email: string,
@@ -646,16 +700,41 @@ export async function signup(
   return result;
 }
 
+/** Password sign-in. For a two-step account the result carries a
+ * challenge token instead of a session token - present it with the
+ * second factor via completeTwoStepLogin. No token is stored until
+ * the second factor checks out. */
 export async function login(
   email: string,
   password: string
-): Promise<AuthResult> {
-  const result = await req<AuthResult>(
+): Promise<LoginResult> {
+  const result = await req<LoginResult>(
     "/api/auth/login/",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
+    },
+    { auth: false }
+  );
+  if ("token" in result) setAuthToken(result.token);
+  return result;
+}
+
+/** Second step of sign-in for a two-step account (#264): present
+ * the TOTP code from the authenticator app, or a single-use recovery
+ * code, with the challenge token from login/loginWithGoogle. On
+ * success the session token is stored, like a plain login. */
+export async function completeTwoStepLogin(
+  challengeToken: string,
+  input: { code?: string; recovery_code?: string }
+): Promise<AuthResult> {
+  const result = await req<AuthResult>(
+    "/api/auth/login/two-step/",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_token: challengeToken, ...input }),
     },
     { auth: false }
   );
@@ -665,9 +744,10 @@ export async function login(
 
 /** Sign up / log in with a Google ID token (verified server-side).
  * The account is keyed by the verified Google email, so this links to
- * an existing password account with the same email. */
-export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
-  const result = await req<AuthResult>(
+ * an existing password account with the same email. A two-step
+ * account answers with a challenge token, like password login. */
+export async function loginWithGoogle(idToken: string): Promise<LoginResult> {
+  const result = await req<LoginResult>(
     "/api/auth/google/",
     {
       method: "POST",
@@ -676,8 +756,36 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult> {
     },
     { auth: false }
   );
-  setAuthToken(result.token);
+  if ("token" in result) setAuthToken(result.token);
   return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* Single sign-on via OpenID Connect (#263): the login page lists    */
+/* the organisation providers the server has configured, and each    */
+/* button is a plain link to the backend authorization redirect -    */
+/* no JavaScript SDK, no token handling on this side. The provider    */
+/* sends the browser back to /login/sso, which stores the session    */
+/* token (or completes the two-step challenge) like any other login. */
+/* ------------------------------------------------------------------ */
+
+export interface SsoProviderInfo {
+  id: string;
+  name: string;
+  domain: string;
+}
+
+export async function listSsoProviders(): Promise<SsoProviderInfo[]> {
+  return req<SsoProviderInfo[]>(
+    "/api/auth/sso/providers/",
+    { method: "GET" },
+    { auth: false }
+  );
+}
+
+/** The backend URL that starts sign-in with a provider. */
+export function ssoLoginUrl(providerId: string): string {
+  return `${API_BASE}/api/auth/sso/login/?provider=${encodeURIComponent(providerId)}`;
 }
 
 export async function logout(): Promise<void> {
@@ -700,6 +808,63 @@ export async function deleteAccount(): Promise<void> {
 
 export function myAccount(): Promise<AccountInfo> {
   return req<AccountInfo>("/api/auth/me/");
+}
+
+/* ------------------------------------------------------------------ */
+/* Two-step authentication (#264): TOTP setup, recovery codes,       */
+/* disable. The plaintext secret and recovery codes are shown once,  */
+/* at creation - the client must not store them anywhere.            */
+/* ------------------------------------------------------------------ */
+
+export interface TwoStepSetup {
+  /** The TOTP secret (base32), for manual entry in the
+   * authenticator app; otpauth_url is the same secret as a QR code. */
+  secret: string;
+  otpauth_url: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
+/** Start setup: returns the secret and otpauth:// URI to show as a
+ * QR code (or typed in by hand). The setup stays pending until
+ * confirmTwoStepSetup proves the code. */
+export function startTwoStepSetup(): Promise<TwoStepSetup> {
+  return req<TwoStepSetup>("/api/auth/two-step/setup/", { method: "POST" });
+}
+
+/** Finish setup with a code from the authenticator app. Returns the
+ * ten recovery codes - shown once, then never again. */
+export function confirmTwoStepSetup(code: string): Promise<RecoveryCodes> {
+  return req<RecoveryCodes>("/api/auth/two-step/confirm/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+}
+
+/** Disable two-step. Requires the second factor itself - a TOTP
+ * code, or a recovery code. */
+export function disableTwoStep(input: {
+  code?: string;
+  recovery_code?: string;
+}): Promise<void> {
+  return req<void>("/api/auth/two-step/disable/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+/** Mint a fresh set of recovery codes, replacing the old ones.
+ * Requires a current TOTP code; the new codes are returned once. */
+export function regenerateRecoveryCodes(code: string): Promise<RecoveryCodes> {
+  return req<RecoveryCodes>("/api/auth/two-step/recovery-codes/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -823,6 +988,198 @@ export function getDocument(
   });
 }
 
+/** Reminder history + switch (#266), sender-only: the account owner
+ * or the holder of the document's draft token. Everyone else gets a
+ * 403, so the tracking page shows this section only when the fetch
+ * succeeds. */
+export function getDocumentReminders(
+  docId: string,
+  draftToken?: string | null
+): Promise<DocumentReminders> {
+  return req<DocumentReminders>(`/api/documents/${docId}/reminders/`, undefined, {
+    draftToken: draftToken ?? undefined,
+  });
+}
+
+/** Turn automatic deadline reminders on or off for one document
+ * (#266). Works while the document is a draft or pending; the server
+ * rejects it once the document is signed, expired, or cancelled. */
+export function setRemindersEnabled(
+  docId: string,
+  enabled: boolean,
+  draftToken?: string | null
+): Promise<{ document_id: string; reminders_enabled: boolean }> {
+  return req<{ document_id: string; reminders_enabled: boolean }>(
+    `/api/documents/${docId}/reminders/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reminders_enabled: enabled }),
+    },
+    { draftToken: draftToken ?? undefined }
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Public API keys (#260). Managed under the web login, never under   */
+/* an API key. The raw key is returned only at creation (and          */
+/* rotation); lists carry the prefix only.                             */
+/* ------------------------------------------------------------------ */
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  /** First 12 characters of the key, for identification. */
+  key_prefix: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+/** A newly created (or rotated) key: the only time the full key is
+ * ever returned. Copy it now - it cannot be recovered. */
+export interface ApiKeyCreated extends ApiKeyInfo {
+  key: string;
+}
+
+export function listApiKeys(): Promise<ApiKeyInfo[]> {
+  return req<ApiKeyInfo[]>("/api/auth/api-keys/");
+}
+
+export function createApiKey(name: string): Promise<ApiKeyCreated> {
+  return req<ApiKeyCreated>("/api/auth/api-keys/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function revokeApiKey(keyId: string): Promise<ApiKeyInfo> {
+  return req<ApiKeyInfo>(`/api/auth/api-keys/${keyId}/revoke/`, {
+    method: "POST",
+  });
+}
+
+export function rotateApiKey(keyId: string): Promise<ApiKeyCreated> {
+  return req<ApiKeyCreated>(`/api/auth/api-keys/${keyId}/rotate/`, {
+    method: "POST",
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Webhooks (#261). Managed under the web login, never under an API   */
+/* key. The raw signing secret is returned only at creation (and      */
+/* rotation); lists carry the prefix only.                             */
+/* ------------------------------------------------------------------ */
+
+export const WEBHOOK_EVENT_TYPES = [
+  "document.sent",
+  "document.viewed",
+  "document.signed",
+  "document.completed",
+  "document.declined",
+  "document.expired",
+] as const;
+
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+export interface WebhookEndpointInfo {
+  id: string;
+  url: string;
+  events: WebhookEventType[];
+  /** First 12 characters of the signing secret, for identification. */
+  secret_prefix: string;
+  is_active: boolean;
+  disabled_at: string | null;
+  consecutive_failures: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A newly created (or rotated) endpoint: the only time the full
+ * signing secret is ever returned. Copy it now - it cannot be
+ * recovered. */
+export interface WebhookEndpointCreated extends WebhookEndpointInfo {
+  secret: string;
+}
+
+export interface WebhookDeliveryInfo {
+  id: string;
+  endpoint_id: string;
+  event_type: WebhookEventType;
+  event_id: string;
+  document_id: string | null;
+  /** The event payload that was sent. */
+  payload: Record<string, unknown>;
+  status: "pending" | "delivered" | "failed";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_status_code: number | null;
+  last_error: string;
+  delivered_at: string | null;
+  created_at: string;
+}
+
+export interface WebhookDeliveryList {
+  deliveries: WebhookDeliveryInfo[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export function listWebhooks(): Promise<WebhookEndpointInfo[]> {
+  return req<WebhookEndpointInfo[]>("/api/auth/webhooks/");
+}
+
+export function createWebhook(
+  url: string,
+  events: WebhookEventType[]
+): Promise<WebhookEndpointCreated> {
+  return req<WebhookEndpointCreated>("/api/auth/webhooks/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, events }),
+  });
+}
+
+export function updateWebhook(
+  endpointId: string,
+  patch: Partial<{
+    url: string;
+    events: WebhookEventType[];
+    is_active: boolean;
+  }>
+): Promise<WebhookEndpointInfo> {
+  return req<WebhookEndpointInfo>(`/api/auth/webhooks/${endpointId}/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteWebhook(endpointId: string): Promise<void> {
+  return req<void>(`/api/auth/webhooks/${endpointId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function rotateWebhookSecret(
+  endpointId: string
+): Promise<WebhookEndpointCreated> {
+  return req<WebhookEndpointCreated>(
+    `/api/auth/webhooks/${endpointId}/rotate/`,
+    { method: "POST" }
+  );
+}
+
+export function listWebhookDeliveries(
+  endpointId: string
+): Promise<WebhookDeliveryList> {
+  return req<WebhookDeliveryList>(
+    `/api/auth/webhooks/${endpointId}/deliveries/`
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Billing (Stripe; disabled server-side when unconfigured).            */
 /* ------------------------------------------------------------------ */
@@ -907,6 +1264,32 @@ export function verifyDocument(file: File): Promise<VerifyVerdict> {
   return req<VerifyVerdict>(
     "/api/verify/",
     { method: "POST", body: form },
+    { auth: false },
+  );
+}
+
+/** Verify a document from a hash-only claim, without uploading it
+(#267). The browser parsed the PDF and hashed it locally; this
+sends only certificate IDs, seals, page numbers, and the file hash.
+The server runs the same trail checks as the upload endpoint and
+returns the same verdict shape. Public endpoint, no auth. */
+export interface HashVerifyClaim {
+  sections: {
+    document_id: string;
+    session_id: string;
+    audit_seal: string;
+    page: number;
+  }[];
+  file_sha256: string;
+  total_pages: number;
+}
+
+export function verifyDocumentHash(
+  claim: HashVerifyClaim,
+): Promise<VerifyVerdict> {
+  return req<VerifyVerdict>(
+    "/api/verify/hash/",
+    { method: "POST", body: JSON.stringify(claim) },
     { auth: false },
   );
 }

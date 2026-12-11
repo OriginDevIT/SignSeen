@@ -4,8 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 import ProfilePage from "./page";
 import {
+  confirmTwoStepSetup,
   deleteAccount,
+  disableTwoStep,
   myAccount,
+  regenerateRecoveryCodes,
+  startTwoStepSetup,
   updateAccountName,
   type AccountInfo,
 } from "../../lib/api";
@@ -22,12 +26,20 @@ vi.mock("../../lib/api", async (importOriginal) => {
     myAccount: vi.fn(),
     updateAccountName: vi.fn(),
     deleteAccount: vi.fn(),
+    startTwoStepSetup: vi.fn(),
+    confirmTwoStepSetup: vi.fn(),
+    disableTwoStep: vi.fn(),
+    regenerateRecoveryCodes: vi.fn(),
   };
 });
 
 const mockedMyAccount = vi.mocked(myAccount);
 const mockedUpdateAccountName = vi.mocked(updateAccountName);
 const mockedDeleteAccount = vi.mocked(deleteAccount);
+const mockedStartTwoStepSetup = vi.mocked(startTwoStepSetup);
+const mockedConfirmTwoStepSetup = vi.mocked(confirmTwoStepSetup);
+const mockedDisableTwoStep = vi.mocked(disableTwoStep);
+const mockedRegenerateRecoveryCodes = vi.mocked(regenerateRecoveryCodes);
 
 const ACCOUNT: AccountInfo = {
   id: "acct-1",
@@ -37,6 +49,7 @@ const ACCOUNT: AccountInfo = {
   is_premium: false,
   alerts_enabled: true,
   billing_status: "active",
+  two_step_enabled: false,
 };
 
 afterEach(() => {
@@ -155,5 +168,163 @@ describe("ProfilePage close account (#183)", () => {
     expect(
       screen.getByRole("button", { name: "Confirm close account" })
     ).toBeTruthy();
+  });
+});
+
+describe("ProfilePage two-step authentication (#264)", () => {
+  const CODES = ["AAAA-BBBB-CCCC", "DDDD-EEEE-FFFF"];
+
+  it("offers setup when two-step is off, and shows the QR and secret", async () => {
+    mockedMyAccount.mockResolvedValue(ACCOUNT);
+    mockedStartTwoStepSetup.mockResolvedValue({
+      secret: "JBSWY3DPEHPK3PXP",
+      otpauth_url: "otpauth://totp/SignSeen:sender%40example.com",
+    });
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+    expect(
+      screen.getByText("Two-step authentication")
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set up two-step authentication" })
+    );
+    await waitFor(() =>
+      expect(mockedStartTwoStepSetup).toHaveBeenCalledTimes(1)
+    );
+    expect(await screen.findByText(/JBSWY3DPEHPK3PXP/)).toBeTruthy();
+    expect(
+      screen.getByLabelText("Code from your authenticator app")
+    ).toBeTruthy();
+  });
+
+  it("confirming setup shows the recovery codes once", async () => {
+    mockedMyAccount.mockResolvedValue(ACCOUNT);
+    mockedStartTwoStepSetup.mockResolvedValue({
+      secret: "JBSWY3DPEHPK3PXP",
+      otpauth_url: "otpauth://totp/SignSeen:sender%40example.com",
+    });
+    mockedConfirmTwoStepSetup.mockResolvedValue({ recovery_codes: CODES });
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set up two-step authentication" })
+    );
+    fireEvent.change(
+      await screen.findByLabelText("Code from your authenticator app"),
+      { target: { value: "123456" } }
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm and enable" })
+    );
+    await waitFor(() =>
+      expect(mockedConfirmTwoStepSetup).toHaveBeenCalledWith("123456")
+    );
+    expect(await screen.findByText("AAAA-BBBB-CCCC")).toBeTruthy();
+    expect(screen.getByText("DDDD-EEEE-FFFF")).toBeTruthy();
+    expect(
+      screen.getByText(/never shown again/)
+    ).toBeTruthy();
+  });
+
+  it("a wrong confirmation code shows the error and keeps setup open", async () => {
+    mockedMyAccount.mockResolvedValue(ACCOUNT);
+    mockedStartTwoStepSetup.mockResolvedValue({
+      secret: "JBSWY3DPEHPK3PXP",
+      otpauth_url: "otpauth://totp/SignSeen:sender%40example.com",
+    });
+    mockedConfirmTwoStepSetup.mockRejectedValue(
+      new Error("invalid verification code")
+    );
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set up two-step authentication" })
+    );
+    fireEvent.change(
+      await screen.findByLabelText("Code from your authenticator app"),
+      { target: { value: "000000" } }
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm and enable" })
+    );
+    expect(
+      await screen.findByText("invalid verification code")
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText("Code from your authenticator app")
+    ).toBeTruthy();
+  });
+
+  it("shows the enabled state and disables with a code", async () => {
+    mockedMyAccount.mockResolvedValue({ ...ACCOUNT, two_step_enabled: true });
+    mockedDisableTwoStep.mockResolvedValue(undefined);
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+    expect(screen.getByText(/On - signing in asks for a code/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable two-step" }));
+    fireEvent.change(screen.getByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm disable two-step" })
+    );
+    await waitFor(() =>
+      expect(mockedDisableTwoStep).toHaveBeenCalledWith({ code: "123456" })
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Set up two-step authentication",
+      })
+    ).toBeTruthy();
+  });
+
+  it("disabling can use a recovery code instead", async () => {
+    mockedMyAccount.mockResolvedValue({ ...ACCOUNT, two_step_enabled: true });
+    mockedDisableTwoStep.mockResolvedValue(undefined);
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable two-step" }));
+    fireEvent.click(
+      screen.getByText(/Lost your authenticator\? Use a recovery code/)
+    );
+    fireEvent.change(screen.getByLabelText("Recovery code"), {
+      target: { value: "AAAA-BBBB-CCCC" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm disable two-step" })
+    );
+    await waitFor(() =>
+      expect(mockedDisableTwoStep).toHaveBeenCalledWith({
+        recovery_code: "AAAA-BBBB-CCCC",
+      })
+    );
+  });
+
+  it("regenerating recovery codes shows the fresh set", async () => {
+    mockedMyAccount.mockResolvedValue({ ...ACCOUNT, two_step_enabled: true });
+    mockedRegenerateRecoveryCodes.mockResolvedValue({
+      recovery_codes: CODES,
+    });
+    render(<ProfilePage />);
+    expect(await screen.findByText("sender@example.com")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Generate new recovery codes" })
+    );
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Generate new recovery codes" })
+    );
+    await waitFor(() =>
+      expect(mockedRegenerateRecoveryCodes).toHaveBeenCalledWith("123456")
+    );
+    expect(await screen.findByText("AAAA-BBBB-CCCC")).toBeTruthy();
   });
 });

@@ -15,6 +15,7 @@ from django.core.cache import cache
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import status
@@ -25,7 +26,21 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .google_auth import verify_google_id_token
-from .models import Account
+from .models import Account, ApiKey, RecoveryCode
+from .sso import enforcing_provider_for_email
+from .two_step import (
+    consume_challenge,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    hash_recovery_code,
+    invalidate_challenge,
+    issue_challenge,
+    new_recovery_codes,
+    new_totp_secret,
+    provisioning_uri,
+    recovery_code_matches,
+    verify_totp_code,
+)
 
 log = logging.getLogger(__name__)
 stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -68,6 +83,7 @@ def _account_payload(account: Account) -> dict:
         "is_premium": account.is_premium,
         "alerts_enabled": account.alerts_enabled,
         "billing_status": account.billing_status,
+        "two_step_enabled": account.two_step_enabled,
     }
 
 
@@ -109,6 +125,24 @@ def signup(request):
     )
 
 
+def _login_response(account: Account):
+    """The sign-in answer for an account whose first factor just
+    checked out (password, or Google). Two-step accounts get a
+    challenge token instead of a session token - the session token
+    only follows the second factor (see login_two_step). Accounts
+    without two-step get the session token straight away, so their
+    sign-in is unchanged."""
+    if account.two_step_enabled:
+        return Response(
+            {
+                "two_step_required": True,
+                "challenge_token": issue_challenge(account.id),
+            }
+        )
+    token, _ = Token.objects.get_or_create(user=account)
+    return Response({"token": token.key, "account": _account_payload(account)})
+
+
 def _login_failure_key(request, email: str) -> str:
     ip = request.META.get("REMOTE_ADDR", "")
     return f"login-fail:{email}:{ip}"
@@ -137,6 +171,59 @@ def login(request):
         # Same message for unknown email vs wrong password (no enumeration).
         return _error("invalid email or password", 401)
     cache.delete(fail_key)
+    # SSO enforcement (#263): this domain's organisation requires
+    # sign-in through its identity provider - a correct password
+    # still does not sign in. The check runs after authentication
+    # succeeds, so an unknown email still answers the generic
+    # invalid-credentials message above.
+    enforcing = enforcing_provider_for_email(email)
+    if enforcing is not None:
+        return _error(
+            f"sign in with {enforcing.name} instead - password "
+            "sign-in is disabled for this organisation",
+            403,
+        )
+    _claim_documents(account)
+    return _login_response(account)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@authentication_classes([])
+def login_two_step(request):
+    """Second step of sign-in for two-step accounts (#264).
+
+    The challenge token came from login/ or google/ after the first
+    factor checked out. Present a TOTP code from the authenticator
+    app, or a recovery code (single-use: a matching code is spent
+    here). Too many failed attempts invalidate the challenge, so the
+    sign-in must start over from the password. A wrong code, an
+    expired challenge, and an unknown token all answer the same 401.
+    """
+    code = request.data.get("code") or ""
+    recovery_code = request.data.get("recovery_code") or ""
+    if not code and not recovery_code:
+        return _error("a verification code or recovery code is required")
+    account_id = consume_challenge(request.data.get("challenge_token") or "")
+    if account_id is None:
+        return _error(
+            "invalid or expired sign-in challenge - sign in again", 401
+        )
+    try:
+        account = Account.objects.get(pk=account_id, is_active=True)
+    except (Account.DoesNotExist, ValueError):
+        invalidate_challenge(request.data.get("challenge_token") or "")
+        return _error(
+            "invalid or expired sign-in challenge - sign in again", 401
+        )
+    if not account.two_step_enabled:
+        invalidate_challenge(request.data.get("challenge_token") or "")
+        return _error("two-step authentication is not enabled", 409)
+    if not _verify_second_factor(
+        account, code=code, recovery_code=recovery_code
+    ):
+        return _error("invalid verification code", 401)
+    invalidate_challenge(request.data.get("challenge_token") or "")
     _claim_documents(account)
     token, _ = Token.objects.get_or_create(user=account)
     return Response({"token": token.key, "account": _account_payload(account)})
@@ -214,6 +301,15 @@ def google_login(request):
         identity = verify_google_id_token(request.data.get("id_token") or "")
     except ValueError:
         return _error("invalid google credential", 401)
+    # SSO enforcement (#263): this domain's organisation requires
+    # sign-in through its identity provider, not Google.
+    enforcing = enforcing_provider_for_email(identity["email"])
+    if enforcing is not None:
+        return _error(
+            f"sign in with {enforcing.name} instead - Google sign-in "
+            "is disabled for this organisation",
+            403,
+        )
     account = Account.objects.filter(email=identity["email"]).first()
     if account is None:
         # A verified Google name seeds the account; an overlong one is
@@ -223,8 +319,7 @@ def google_login(request):
             email=identity["email"], name=google_name or ""
         )
     _claim_documents(account)
-    token, _ = Token.objects.get_or_create(user=account)
-    return Response({"token": token.key, "account": _account_payload(account)})
+    return _login_response(account)
 
 
 @api_view(["POST"])
@@ -326,6 +421,257 @@ def me(request):
         if update_fields:
             request.user.save(update_fields=update_fields)
     return Response(_account_payload(request.user))
+
+
+# ---------------------------------------------------------------------------
+# Two-step authentication (#264): TOTP setup, recovery codes, disable.
+# Managed here, under the account's session/token auth - never under
+# an API key, so a leaked key cannot change the account's second
+# factor. The TOTP secret is stored encrypted (see two_step); the
+# plaintext secret and recovery codes are shown once, at creation.
+# ---------------------------------------------------------------------------
+
+
+def _verify_second_factor(account, code="", recovery_code=""):
+    """True when the presented second factor checks out. A recovery
+    code is single-use: a matching unused code is spent here. A
+    stored secret that no longer decrypts (the encryption key
+    changed) fails closed - the recovery codes still work, so the
+    account is never locked out by a key rotation."""
+    if code:
+        if not account.totp_secret:
+            return False
+        try:
+            secret = decrypt_totp_secret(account.totp_secret)
+        except ValueError:
+            return False
+        return verify_totp_code(secret, code)
+    if recovery_code:
+        for stored in account.recovery_codes.filter(used_at__isnull=True):
+            if recovery_code_matches(recovery_code, stored.code_hash):
+                stored.used_at = timezone.now()
+                stored.save(update_fields=["used_at"])
+                return True
+        return False
+    return False
+
+
+def _mint_recovery_codes(account):
+    """Replace the account's recovery codes with a fresh set.
+    Returns the plaintext codes - shown once, never stored."""
+    codes = new_recovery_codes()
+    RecoveryCode.objects.filter(account=account).delete()
+    RecoveryCode.objects.bulk_create(
+        [
+            RecoveryCode(account=account, code_hash=hash_recovery_code(c))
+            for c in codes
+        ]
+    )
+    return codes
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def two_step_setup(request):
+    """Start two-step setup: mint a TOTP secret and hold it as the
+    pending secret until the account proves it by entering a valid
+    code (two_step_confirm). The secret and otpauth:// URI are
+    returned for the authenticator app (QR code or manual entry).
+    Starting setup again replaces the pending secret."""
+    account = request.user
+    if account.two_step_enabled:
+        return _error("two-step authentication is already enabled", 409)
+    secret = new_totp_secret()
+    account.totp_pending_secret = encrypt_totp_secret(secret)
+    account.save(update_fields=["totp_pending_secret"])
+    return Response(
+        {"secret": secret, "otpauth_url": provisioning_uri(secret, account.email)}
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def two_step_confirm(request):
+    """Finish setup: a valid TOTP code for the pending secret enables
+    two-step and mints the recovery codes, returned once. A wrong
+    code leaves setup in progress - the account retries with the
+    same secret."""
+    account = request.user
+    if account.two_step_enabled:
+        return _error("two-step authentication is already enabled", 409)
+    if not account.totp_pending_secret:
+        return _error("no two-step setup in progress - start setup first")
+    code = request.data.get("code") or ""
+    try:
+        secret = decrypt_totp_secret(account.totp_pending_secret)
+    except ValueError:
+        return _error("setup could not be completed - start setup again")
+    if not verify_totp_code(secret, code):
+        return _error("invalid verification code", 401)
+    with transaction.atomic():
+        codes = _mint_recovery_codes(account)
+        account.two_step_enabled = True
+        account.totp_secret = account.totp_pending_secret
+        account.totp_pending_secret = ""
+        account.save(
+            update_fields=[
+                "two_step_enabled",
+                "totp_secret",
+                "totp_pending_secret",
+            ]
+        )
+    return Response({"recovery_codes": codes})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def two_step_disable(request):
+    """Disable two-step. Requires the second factor itself - a TOTP
+    code, or a recovery code - so a stolen session token alone
+    cannot strip the account's second factor. All recovery codes
+    are deleted with it."""
+    account = request.user
+    if not account.two_step_enabled:
+        return _error("two-step authentication is not enabled", 409)
+    code = request.data.get("code") or ""
+    recovery_code = request.data.get("recovery_code") or ""
+    if not code and not recovery_code:
+        return _error("a verification code or recovery code is required")
+    if not _verify_second_factor(
+        account, code=code, recovery_code=recovery_code
+    ):
+        return _error("invalid verification code", 401)
+    with transaction.atomic():
+        RecoveryCode.objects.filter(account=account).delete()
+        account.two_step_enabled = False
+        account.totp_secret = ""
+        account.totp_pending_secret = ""
+        account.save(
+            update_fields=[
+                "two_step_enabled",
+                "totp_secret",
+                "totp_pending_secret",
+            ]
+        )
+    return Response({"status": "two-step authentication disabled"})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def two_step_recovery_codes(request):
+    """Mint a fresh set of recovery codes, replacing the old ones.
+    Requires a current TOTP code - a recovery code cannot mint its
+    own replacements. The new codes are returned once."""
+    account = request.user
+    if not account.two_step_enabled:
+        return _error("two-step authentication is not enabled", 409)
+    code = request.data.get("code") or ""
+    if not _verify_second_factor(account, code=code):
+        return _error("invalid verification code", 401)
+    codes = _mint_recovery_codes(account)
+    return Response({"recovery_codes": codes})
+
+
+# ---------------------------------------------------------------------------
+# Public API keys (#260): the credentials for the versioned public API
+# (/api/v1/). Managed here, under the account's session/token auth -
+# never under the API key itself, so a leaked key cannot mint more
+# keys. The raw key is returned only at creation (and rotation); list
+# payloads carry the prefix only, and the hash is never exposed.
+# ---------------------------------------------------------------------------
+
+
+def _api_key_payload(key: ApiKey, raw_key: str | None = None) -> dict:
+    payload = {
+        "id": str(key.id),
+        "name": key.name,
+        "key_prefix": key.key_prefix,
+        "last_used_at": key.last_used_at,
+        "revoked_at": key.revoked_at,
+        "created_at": key.created_at,
+    }
+    if raw_key is not None:
+        payload["key"] = raw_key
+    return payload
+
+
+def _clean_key_name(value) -> str | None:
+    """A key name, stripped, or None when it is not usable. Rejects
+    control characters (they break logs and list displays) and
+    overlong values rather than truncating."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or len(name) > 120 or _has_control_chars(name):
+        return None
+    return name
+
+
+def _owned_api_key(request, key_id):
+    """This account's key, or None. A key belonging to another
+    account answers the same 404 as a missing one, so key ids never
+    leak across accounts."""
+    try:
+        return ApiKey.objects.get(pk=key_id, account=request.user)
+    except (ApiKey.DoesNotExist, ValueError, TypeError):
+        return None
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def api_keys(request):
+    if request.method == "GET":
+        keys = ApiKey.objects.filter(account=request.user)
+        return Response([_api_key_payload(k) for k in keys])
+
+    name = _clean_key_name(request.data.get("name"))
+    if name is None:
+        return _error("name is required (at most 120 characters)")
+    active = ApiKey.objects.filter(
+        account=request.user, revoked_at__isnull=True
+    ).count()
+    if active >= ApiKey.MAX_ACTIVE_PER_ACCOUNT:
+        return _error(
+            f"at most {ApiKey.MAX_ACTIVE_PER_ACCOUNT} active API keys - "
+            "revoke one to create another",
+            409,
+        )
+    key, raw_key = ApiKey.generate(request.user, name)
+    return Response(
+        _api_key_payload(key, raw_key), status=status.HTTP_201_CREATED
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def api_key_revoke(request, key_id):
+    key = _owned_api_key(request, key_id)
+    if key is None:
+        return _error("API key not found", 404)
+    if key.revoked_at is not None:
+        return _error("API key is already revoked", 409)
+    key.revoked_at = timezone.now()
+    key.save(update_fields=["revoked_at"])
+    return Response(_api_key_payload(key))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def api_key_rotate(request, key_id):
+    """Rotation (#260): revoke the old key and mint a replacement
+    with the same name, in one call. The new raw key is returned
+    once, like at creation; the old key stops working immediately.
+    A revoked key cannot be rotated - create a fresh one instead."""
+    key = _owned_api_key(request, key_id)
+    if key is None:
+        return _error("API key not found", 404)
+    if key.revoked_at is not None:
+        return _error("a revoked API key cannot be rotated", 409)
+    with transaction.atomic():
+        key.revoked_at = timezone.now()
+        key.save(update_fields=["revoked_at"])
+        new_key, raw_key = ApiKey.generate(request.user, key.name)
+    return Response(_api_key_payload(new_key, raw_key), status=201)
 
 
 @api_view(["POST"])

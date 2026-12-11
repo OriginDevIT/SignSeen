@@ -1,0 +1,1078 @@
+# CloudFormation template for SignSeen on AWS (#271).
+#
+# One stack runs the whole app in a fresh account: a VPC, an
+# internet-facing Application Load Balancer, the Django API and the
+# Next.js web app as ECS Fargate services, an RDS Postgres database,
+# an EFS file system for uploaded documents, and the five daily
+# lifecycle jobs from docs/self-hosting.md section 4 as EventBridge
+# Scheduler schedules that run the API task definition. See
+# docs/aws.md for the full guide, including the console (one-click)
+# and CLI deploy flows, the image build-and-push step, the first
+# deploy order, limits, and costs.
+#
+# What this template does NOT provision (provision first, or accept
+# the stated fallback - docs/aws.md section 0):
+#   Mail: an SMTP account, or Amazon SES. Without it, mail is only
+#     logged and signers receive no copies.
+#   Cache: an ElastiCache Valkey/Redis endpoint, passed as RedisUrl.
+#     Without it the API falls back to a per-process cache.
+#   Stripe / Google sign-in: keys and client IDs, passed as
+#     parameters. Without them the app runs free-tier only with
+#     password-only sign-in.
+#   TLS: an ACM certificate (CertificateArn) for your own domain
+#     (DomainName). Without it the load balancer serves plain HTTP
+#     and sign-in cookies are not Secure-flagged - fine for trying
+#     the app out, not for real documents.
+#
+# Deploy (no account changes are made by this file alone):
+#
+#   aws cloudformation deploy --template-file aws/cloudformation.yaml \
+#     --stack-name signseen --capabilities CAPABILITY_IAM \
+#     --parameter-overrides DBPassword=<letters-and-numbers-only> \
+#       DjangoSecretKey=<generated-secret>
+#
+# Then build and push the two images and run migrations - the
+# services reference ECR image URIs that do not exist until you push
+# them, so tasks fail to pull until the push lands (docs/aws.md
+# section 2). The template creates the ECR repositories for you.
+#
+# Values the deployer must set (the console prompts for these at
+# creation; with the CLI, pass them as --parameter-overrides):
+#   DBPassword       - letters and numbers only: it is embedded in
+#     DATABASE_URL, so URL-reserved characters would break the
+#     connection string. Never ship a placeholder.
+#   DjangoSecretKey  - generate one; never ship a placeholder:
+#     python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+#
+# Deliberately NOT set here:
+#   DJANGO_ALLOWED_HOSTS - the load balancer health checks arrive at
+#     the container's private IP, so a restricted list answers the
+#     check with 503 and the deploy is marked failed. Leaving it
+#     unset keeps Django's default ("*"); the load balancer only
+#     routes the app's own domains to the services.
+#   EMAIL_BACKEND / EMAIL_PORT / EMAIL_USE_TLS - unlike the other
+#     one-click paths, these ARE parameters here (EmailBackend,
+#     EmailPort, EmailUseTls): a CloudFormation stack is updated by
+#     changing parameters, not by editing a dashboard field, so mail
+#     has to be switchable from the template. The defaults are the
+#     app defaults (console backend, port 587, TLS on). Set
+#     EmailBackend to the SMTP backend when you configure real mail.
+#   TWO_STEP_ENCRYPTION_KEY / WEBHOOK_ENCRYPTION_KEY - when unset,
+#     both are derived from DJANGO_SECRET_KEY, so the API service
+#     and the scheduled tasks decrypt identically.
+#
+# One stack per region: the cluster, log groups, and ECR repositories
+# carry fixed names (signseen, signseen-api, signseen-web). A second
+# stack in the same region would collide on those names.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "SignSeen full stack on AWS: ECS Fargate API + web behind an ALB, RDS Postgres, EFS media storage, scheduled lifecycle jobs (#271)."
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "Required" }
+        Parameters: [DBPassword, DjangoSecretKey]
+      - Label: { default: "Custom domain and TLS (optional)" }
+        Parameters: [DomainName, CertificateArn]
+      - Label: { default: "Mail (optional)" }
+        Parameters: [EmailBackend, EmailHost, EmailHostUser, EmailHostPassword, EmailPort, EmailUseTls, DefaultFromEmail]
+      - Label: { default: "Billing (optional)" }
+        Parameters: [StripeSecretKey, StripePublishableKey, StripePriceIdMonthly, StripePriceIdAnnual, StripeWebhookSecret]
+      - Label: { default: "Integrations (optional)" }
+        Parameters: [GoogleOAuthClientId, RedisUrl]
+    ParameterLabels:
+      DBPassword: { default: "Database password" }
+      DjangoSecretKey: { default: "Django secret key" }
+      DomainName: { default: "Custom domain" }
+      CertificateArn: { default: "ACM certificate ARN" }
+      EmailBackend: { default: "Email backend" }
+      EmailHost: { default: "SMTP host" }
+      EmailHostUser: { default: "SMTP username" }
+      EmailHostPassword: { default: "SMTP password" }
+      EmailPort: { default: "SMTP port" }
+      EmailUseTls: { default: "SMTP uses TLS" }
+      DefaultFromEmail: { default: "From address" }
+      StripeSecretKey: { default: "Stripe secret key" }
+      StripePublishableKey: { default: "Stripe publishable key" }
+      StripePriceIdMonthly: { default: "Stripe monthly Price ID" }
+      StripePriceIdAnnual: { default: "Stripe annual Price ID" }
+      StripeWebhookSecret: { default: "Stripe webhook secret" }
+      GoogleOAuthClientId: { default: "Google OAuth client ID" }
+      RedisUrl: { default: "Redis URL (ElastiCache)" }
+
+Parameters:
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 64
+    AllowedPattern: "[a-zA-Z0-9]+"
+    Description: "Password for the RDS master user (signseen). Letters and numbers only: it is embedded in DATABASE_URL, so URL-reserved characters would break the connection string."
+  DjangoSecretKey:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: "Django secret key. Generate one: python3 -c \"import secrets; print(secrets.token_urlsafe(50))\". Never deploy with a placeholder."
+  DomainName:
+    Type: String
+    Default: ""
+    Description: "Optional custom domain for the app (for example app.example.com). Used only when CertificateArn is also set; otherwise the load balancer DNS name is used. Point the domain at the load balancer DNS name (stack output) with a CNAME or Route 53 alias record."
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: "Optional ACM certificate ARN in this region, covering DomainName. When set, the stack adds an HTTPS listener, redirects HTTP to HTTPS, and turns secure cookies and HSTS on. The certificate must exist before the stack is created."
+  EmailBackend:
+    Type: String
+    Default: "django.core.mail.backends.console.EmailBackend"
+    Description: "Django email backend. Keep the console backend (mail is only logged) until you configure real mail, then set this to django.core.mail.backends.smtp.EmailBackend and fill in EmailHost and friends."
+  EmailHost:
+    Type: String
+    Default: ""
+    Description: "Optional SMTP host (for example email-smtp.us-east-1.amazonaws.com for Amazon SES). Blank means mail is only logged to the API console and signers receive no copies."
+  EmailHostUser:
+    Type: String
+    Default: ""
+    Description: "Optional SMTP username."
+  EmailHostPassword:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: "Optional SMTP password. For SES, create SMTP credentials in the SES console (they are not IAM access keys)."
+  EmailPort:
+    Type: String
+    Default: "587"
+    Description: "SMTP port. 587 is the default and the right value for SES and most providers."
+  EmailUseTls:
+    Type: String
+    Default: "1"
+    AllowedValues: ["0", "1"]
+    Description: "Whether SMTP uses TLS. 1 is the default and the right value for SES and most providers."
+  DefaultFromEmail:
+    Type: String
+    Default: ""
+    Description: "Optional sending address, for example SignSeen <hello@example.com>. Blank means the app default."
+  StripeSecretKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: "Optional Stripe secret key. Blank means free-tier only (billing endpoints answer 503)."
+  StripePublishableKey:
+    Type: String
+    Default: ""
+    Description: "Optional Stripe publishable key."
+  StripePriceIdMonthly:
+    Type: String
+    Default: ""
+    Description: "Optional Stripe Price ID for the monthly plan."
+  StripePriceIdAnnual:
+    Type: String
+    Default: ""
+    Description: "Optional Stripe Price ID for the annual plan."
+  StripeWebhookSecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: "Optional Stripe webhook signing secret. Register the webhook endpoint https://<app-domain>/api/billing/webhook/ in the Stripe dashboard."
+  GoogleOAuthClientId:
+    Type: String
+    Default: ""
+    Description: "Optional Google OAuth client ID. Use the same value as NEXT_PUBLIC_GOOGLE_CLIENT_ID when building the web image. Blank means password-only sign-in."
+  RedisUrl:
+    Type: String
+    Default: ""
+    Description: "Optional Redis/Valkey connection string (for example an ElastiCache endpoint). Blank means the per-process cache fallback, under which the verify rate limiter and the login-failure counter count per gunicorn worker instead of sharing one count."
+
+Conditions:
+  UseHttps: !Not [!Equals [!Ref CertificateArn, ""]]
+  UseHttp: !Not [!Condition UseHttps]
+
+Resources:
+  # --- Networking ---------------------------------------------------------
+  # A VPC with two public subnets (load balancer and Fargate tasks) and
+  # two private subnets (RDS only). There is no NAT gateway: the tasks
+  # carry public IPs so they can pull images from ECR and reach the
+  # internet, and the database has no internet need. Skipping the NAT
+  # gateway saves about $32 a month.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: signseen
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: signseen
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: signseen-public-a
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: signseen-public-b
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.10.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: signseen-private-a
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: signseen-private-b
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: signseen-public
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  # --- Security groups ----------------------------------------------------
+  # Ingress rules live as separate resources so the groups can
+  # reference each other without a circular dependency: the load
+  # balancer accepts the world, the tasks accept only the load
+  # balancer, the database accepts only the tasks, and EFS accepts
+  # only the tasks over NFS.
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "SignSeen load balancer: public HTTP, and HTTPS when a certificate is configured."
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: signseen-alb
+
+  AlbHttpIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AlbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+      Description: "Public HTTP."
+
+  AlbHttpsIngress:
+    Condition: UseHttps
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AlbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: 0.0.0.0/0
+      Description: "Public HTTPS."
+
+  EcsSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "SignSeen Fargate tasks: only the load balancer may reach them."
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: signseen-tasks
+
+  EcsApiIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EcsSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+      Description: "Load balancer to the API."
+
+  EcsWebIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EcsSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+      Description: "Load balancer to the web app."
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "SignSeen database: only the Fargate tasks may reach it."
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: signseen-db
+
+  DbIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref EcsSecurityGroup
+      Description: "Fargate tasks to Postgres."
+
+  EfsSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "SignSeen media storage: only the Fargate tasks may mount it."
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: signseen-efs
+
+  EfsIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EfsSecurityGroup
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !Ref EcsSecurityGroup
+      Description: "Fargate tasks to EFS over NFS."
+
+  # --- Container image repositories ---------------------------------------
+  # The services below reference these URIs with the :latest tag. The
+  # images do not exist until the deployer builds and pushes them
+  # (docs/aws.md section 2); the services keep retrying the pull
+  # until the push lands.
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: signseen-api
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  WebRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: signseen-web
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  # --- Database -----------------------------------------------------------
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: "SignSeen database subnets (private, two AZs)."
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+      Tags:
+        - Key: Name
+          Value: signseen
+
+  # Single-AZ db.t4g.micro, 20 GB gp3, encrypted, 7-day backups. The
+  # deletion policy snapshots the database instead of dropping it, so
+  # deleting the stack does not silently destroy signed documents.
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: "16"
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: signseen
+      MasterUsername: signseen
+      MasterUserPassword: !Ref DBPassword
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DbSecurityGroup
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      AutoMinorVersionUpgrade: true
+      Tags:
+        - Key: Name
+          Value: signseen
+
+  # --- Media storage ------------------------------------------------------
+  # EFS is the difference from the other one-click paths: uploaded
+  # documents, evidence photos, and sealed PDFs live on this shared
+  # file system instead of a container's disk, so they survive
+  # redeploys and restarts. The API mounts it at /app/media
+  # (MEDIA_ROOT). Elastic throughput scales with use; files stay in
+  # the Standard class, so nothing is ever tiered away.
+  MediaFileSystem:
+    Type: AWS::EFS::FileSystem
+    # Retained on stack deletion: this file system holds signed
+    # documents, so deleting the stack must not silently destroy
+    # them. Delete it by hand in the EFS console after backing up
+    # anything you need to keep.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      PerformanceMode: generalPurpose
+      ThroughputMode: elastic
+      FileSystemTags:
+        - Key: Name
+          Value: signseen-media
+
+  MediaMountTargetA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref MediaFileSystem
+      SubnetId: !Ref PublicSubnetA
+      SecurityGroups:
+        - !Ref EfsSecurityGroup
+
+  MediaMountTargetB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref MediaFileSystem
+      SubnetId: !Ref PublicSubnetB
+      SecurityGroups:
+        - !Ref EfsSecurityGroup
+
+  # --- ECS ----------------------------------------------------------------
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: signseen
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /signseen/api
+      RetentionInDays: 30
+
+  WebLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /signseen/web
+      RetentionInDays: 30
+
+  # The task execution role pulls images from ECR and writes logs.
+  # The tasks themselves make no AWS API calls, so they carry no
+  # task role.
+  EcsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+
+  # The API task definition. The scheduled jobs in the Scheduler
+  # section below reuse this definition with a command override, so
+  # they share the database, the secret key, and the mail settings.
+  # The web task definition is separate: the web app needs no
+  # runtime environment (its NEXT_PUBLIC_API_URL,
+  # NEXT_PUBLIC_GOOGLE_CLIENT_ID, and NEXT_PUBLIC_GHL_CHAT_WIDGET_ID
+  # values are baked into the image at build time - docs/aws.md
+  # section 3).
+  ApiTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: signseen-api
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt EcsExecutionRole.Arn
+      Volumes:
+        - Name: media
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref MediaFileSystem
+            RootDirectory: /
+            TransitEncryption: ENABLED
+      ContainerDefinitions:
+        - Name: api
+          Image: !Sub "${ApiRepository.RepositoryUri}:latest"
+          Essential: true
+          Memory: 1024
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          Command:
+            - gunicorn
+            - config.wsgi:application
+            - --bind
+            - 0.0.0.0:8000
+            - --workers
+            - "2"
+            - --timeout
+            - "180"
+          MountPoints:
+            - SourceVolume: media
+              ContainerPath: /app/media
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ApiLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: api
+          Environment:
+            # The database endpoint is the RDS instance this stack
+            # creates; the password is the DBPassword parameter.
+            # The password is inline here rather than a Secrets
+            # Manager dynamic reference because the app reads one
+            # DATABASE_URL string, and ECS environment variables
+            # cannot compose a secret value into a URL. The
+            # parameter is NoEcho, so the value is visible only to
+            # console users who can already read the stack.
+            # The app's settings parse only the URL parts and drop
+            # the query string, so no ?sslmode is appended.
+            - Name: DATABASE_URL
+              Value: !Sub "postgres://signseen:${DBPassword}@${Database.Endpoint.Address}:5432/signseen"
+            - Name: DJANGO_SECRET_KEY
+              Value: !Ref DjangoSecretKey
+            - Name: DJANGO_DEBUG
+              Value: "0"
+            # TLS terminates at the load balancer; trust its
+            # forwarded proto.
+            - Name: DJANGO_BEHIND_TLS_PROXY
+              Value: "1"
+            # Secure cookies and HSTS only make sense with TLS. On a
+            # plain-HTTP stack the cookies must NOT be Secure-flagged
+            # or browsers refuse to send them and nobody can sign in;
+            # with a certificate both flip on.
+            - Name: DJANGO_SECURE_COOKIES
+              Value: !If [UseHttps, "1", "0"]
+            - Name: DJANGO_HSTS_SECONDS
+              Value: !If [UseHttps, "31536000", "0"]
+            # Links in emails point at the web app, which shares the
+            # load balancer's address. The API defaults to
+            # http://localhost:3000, which puts localhost in every
+            # emailed link.
+            - Name: FRONTEND_URL
+              Value: !If [UseHttps, !Sub "https://${DomainName}", !Sub "http://${LoadBalancer.DNSName}"]
+            # The web app shares the load balancer's address, so
+            # browsers call the API same-origin. The API defaults to
+            # http://localhost:3000,http://127.0.0.1:3000 only, so
+            # browsers block the frontend's calls until the web
+            # origin is listed.
+            - Name: CORS_ALLOWED_ORIGINS
+              Value: !If [UseHttps, !Sub "https://${DomainName}", !Sub "http://${LoadBalancer.DNSName}"]
+            # Mail: the console backend logs mail until EmailBackend
+            # names the SMTP backend. Without SMTP, signers receive
+            # no copies.
+            - Name: EMAIL_BACKEND
+              Value: !Ref EmailBackend
+            - Name: EMAIL_HOST
+              Value: !Ref EmailHost
+            - Name: EMAIL_HOST_USER
+              Value: !Ref EmailHostUser
+            - Name: EMAIL_HOST_PASSWORD
+              Value: !Ref EmailHostPassword
+            - Name: EMAIL_PORT
+              Value: !Ref EmailPort
+            - Name: EMAIL_USE_TLS
+              Value: !Ref EmailUseTls
+            - Name: DEFAULT_FROM_EMAIL
+              Value: !Ref DefaultFromEmail
+            # Billing: blank means free-tier only (billing endpoints
+            # answer 503). For premium, set live keys and one Price
+            # ID per plan, and register the webhook endpoint
+            # https://<app-domain>/api/billing/webhook/ in the
+            # Stripe dashboard.
+            - Name: STRIPE_SECRET_KEY
+              Value: !Ref StripeSecretKey
+            - Name: STRIPE_PUBLISHABLE_KEY
+              Value: !Ref StripePublishableKey
+            - Name: STRIPE_PRICE_ID_MONTHLY
+              Value: !Ref StripePriceIdMonthly
+            - Name: STRIPE_PRICE_ID_ANNUAL
+              Value: !Ref StripePriceIdAnnual
+            - Name: STRIPE_WEBHOOK_SECRET
+              Value: !Ref StripeWebhookSecret
+            # Google sign-in: same Google OAuth client ID as
+            # NEXT_PUBLIC_GOOGLE_CLIENT_ID in the web image build.
+            # Blank means password-only sign-in.
+            - Name: GOOGLE_OAUTH_CLIENT_ID
+              Value: !Ref GoogleOAuthClientId
+            # Optional. Paste an ElastiCache Valkey/Redis connection
+            # string here; blank means the per-process cache
+            # fallback, under which the verify rate limiter and the
+            # login-failure counter count per gunicorn worker
+            # instead of sharing one count.
+            - Name: REDIS_URL
+              Value: !Ref RedisUrl
+
+  WebTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: signseen-web
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt EcsExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: web
+          Image: !Sub "${WebRepository.RepositoryUri}:latest"
+          Essential: true
+          Memory: 512
+          PortMappings:
+            - ContainerPort: 3000
+              Protocol: tcp
+          Command:
+            - npm
+            - run
+            - start
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref WebLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: web
+
+  # --- Load balancer ------------------------------------------------------
+  # One internet-facing load balancer for both services. The listener
+  # routes /api/* to the API service (with the /api prefix kept, so
+  # the API sees its own paths) and everything else to the web
+  # service. The browser therefore calls the API on the same origin.
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      Subnets:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+      SecurityGroups:
+        - !Ref AlbSecurityGroup
+      Tags:
+        - Key: Name
+          Value: signseen
+
+  ApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: signseen-api
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 8000
+      TargetType: ip
+      HealthCheckPath: /api/health/
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      Tags:
+        - Key: Name
+          Value: signseen-api
+
+  WebTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: signseen-web
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 3000
+      TargetType: ip
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      Tags:
+        - Key: Name
+          Value: signseen-web
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      # With a certificate, plain HTTP redirects to HTTPS; without
+      # one, it forwards to the web service.
+      DefaultActions: !If
+        - UseHttps
+        - - Type: redirect
+            RedirectConfig:
+              Protocol: HTTPS
+              Port: "443"
+              StatusCode: HTTP_301
+        - - Type: forward
+            TargetGroupArn: !Ref WebTargetGroup
+
+  HttpApiListenerRule:
+    Condition: UseHttp
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpListener
+      Priority: 1
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - /api/*
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  HttpsListener:
+    Condition: UseHttps
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref WebTargetGroup
+
+  HttpsApiListenerRule:
+    Condition: UseHttps
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 1
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - /api/*
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  # --- Services -----------------------------------------------------------
+  ApiService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - HttpListener
+      - MediaMountTargetA
+      - MediaMountTargetB
+    Properties:
+      ServiceName: signseen-api
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref ApiTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups:
+            - !Ref EcsSecurityGroup
+          Subnets:
+            - !Ref PublicSubnetA
+            - !Ref PublicSubnetB
+      LoadBalancers:
+        - ContainerName: api
+          ContainerPort: 8000
+          TargetGroupArn: !Ref ApiTargetGroup
+      HealthCheckGracePeriodSeconds: 120
+
+  WebService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - HttpListener
+    Properties:
+      ServiceName: signseen-web
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref WebTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups:
+            - !Ref EcsSecurityGroup
+          Subnets:
+            - !Ref PublicSubnetA
+            - !Ref PublicSubnetB
+      LoadBalancers:
+        - ContainerName: web
+          ContainerPort: 3000
+          TargetGroupArn: !Ref WebTargetGroup
+      HealthCheckGracePeriodSeconds: 60
+
+  # --- Scheduled jobs -----------------------------------------------------
+  # Daily lifecycle jobs (docs/self-hosting.md section 4). Each
+  # schedule runs the API task definition with a command override, so
+  # the job shares the API's environment - including
+  # DJANGO_SECRET_KEY, so stored webhook and two-step secrets decrypt
+  # identically. They share the database, the cache, and the EFS
+  # media volume, so the file deletes in cleanup-expired and
+  # enforce-billing-lifecycle actually delete the files (unlike the
+  # DigitalOcean, Railway, and Fly.io paths, where the jobs run in a
+  # separate container that cannot see the API's disk). Unlike
+  # DigitalOcean, EventBridge Scheduler runs every minute, so
+  # process-webhook-retries keeps its exact self-hosting schedule.
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RunSignSeenTasks
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource:
+                  - !Ref ApiTaskDefinition
+                  - !GetAtt Cluster.Arn
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt EcsExecutionRole.Arn
+
+  CleanupExpiredSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: signseen-cleanup-expired
+      Description: "SignSeen: delete expired documents and stale drafts (docs/self-hosting.md section 4)."
+      ScheduleExpression: "cron(15 3 * * ? *)"
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApiTaskDefinition
+          TaskCount: 1
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              SecurityGroups:
+                - !Ref EcsSecurityGroup
+              Subnets:
+                - !Ref PublicSubnetA
+                - !Ref PublicSubnetB
+        Input: '{"containerOverrides": [{"name": "api", "command": ["python", "manage.py", "cleanup_expired"]}]}'
+
+  SendExpiryAlertsSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: signseen-send-expiry-alerts
+      Description: "SignSeen: email senders about documents expiring soon (docs/self-hosting.md section 4)."
+      ScheduleExpression: "cron(30 3 * * ? *)"
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApiTaskDefinition
+          TaskCount: 1
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              SecurityGroups:
+                - !Ref EcsSecurityGroup
+              Subnets:
+                - !Ref PublicSubnetA
+                - !Ref PublicSubnetB
+        Input: '{"containerOverrides": [{"name": "api", "command": ["python", "manage.py", "send_expiry_alerts"]}]}'
+
+  SendSigningRemindersSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: signseen-send-signing-reminders
+      Description: "SignSeen: hourly reminders to signers with pending documents (docs/self-hosting.md section 4)."
+      ScheduleExpression: "cron(0 * * * ? *)"
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApiTaskDefinition
+          TaskCount: 1
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              SecurityGroups:
+                - !Ref EcsSecurityGroup
+              Subnets:
+                - !Ref PublicSubnetA
+                - !Ref PublicSubnetB
+        Input: '{"containerOverrides": [{"name": "api", "command": ["python", "manage.py", "send_signing_reminders"]}]}'
+
+  EnforceBillingLifecycleSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: signseen-enforce-billing-lifecycle
+      Description: "SignSeen: suspend expired premium accounts and purge old ones (docs/self-hosting.md section 4)."
+      ScheduleExpression: "cron(45 3 * * ? *)"
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApiTaskDefinition
+          TaskCount: 1
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              SecurityGroups:
+                - !Ref EcsSecurityGroup
+              Subnets:
+                - !Ref PublicSubnetA
+                - !Ref PublicSubnetB
+        Input: '{"containerOverrides": [{"name": "api", "command": ["python", "manage.py", "enforce_billing_lifecycle"]}]}'
+
+  ProcessWebhookRetriesSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: signseen-process-webhook-retries
+      Description: "SignSeen: retry failed webhook deliveries every minute (docs/self-hosting.md section 4)."
+      ScheduleExpression: "cron(* * * * ? *)"
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApiTaskDefinition
+          TaskCount: 1
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              SecurityGroups:
+                - !Ref EcsSecurityGroup
+              Subnets:
+                - !Ref PublicSubnetA
+                - !Ref PublicSubnetB
+        Input: '{"containerOverrides": [{"name": "api", "command": ["python", "manage.py", "process_webhook_retries"]}]}'
+
+Outputs:
+  AppUrl:
+    Description: "The app URL: the custom domain over HTTPS when a certificate is configured, otherwise the load balancer DNS name over HTTP."
+    Value: !If [UseHttps, !Sub "https://${DomainName}", !Sub "http://${LoadBalancer.DNSName}"]
+  LoadBalancerDNS:
+    Description: "The load balancer DNS name. Point a custom domain at it with a CNAME or Route 53 alias record."
+    Value: !GetAtt LoadBalancer.DNSName
+  ApiRepositoryUri:
+    Description: "ECR repository for the API image. Build backend/ and push it here with the :latest tag."
+    Value: !Ref ApiRepository
+  WebRepositoryUri:
+    Description: "ECR repository for the web image. Build frontend/ and push it here with the :latest tag."
+    Value: !Ref WebRepository
+  ClusterName:
+    Description: "ECS cluster name, for run-task commands (migrations, one-off jobs)."
+    Value: !Ref Cluster
+  ApiTaskDefinition:
+    Description: "API task definition ARN, for run-task commands (migrations, one-off jobs)."
+    Value: !Ref ApiTaskDefinition
+  DatabaseEndpoint:
+    Description: "RDS endpoint address."
+    Value: !GetAtt Database.Endpoint.Address
+  MediaFileSystemId:
+    Description: "EFS file system ID holding uploaded documents, evidence photos, and sealed PDFs."
+    Value: !Ref MediaFileSystem
+  PublicSubnets:
+    Description: "Public subnet IDs, for run-task commands (migrations, one-off jobs)."
+    Value: !Join [",", [!Ref PublicSubnetA, !Ref PublicSubnetB]]
+  EcsSecurityGroupId:
+    Description: "Fargate task security group ID, for run-task commands (migrations, one-off jobs)."
+    Value: !Ref EcsSecurityGroup

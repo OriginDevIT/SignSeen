@@ -1,0 +1,1349 @@
+openapi: 3.0.3
+info:
+  title: SignSeen Public API
+  version: 1.0.0
+  description: |
+    The versioned public API for SignSeen: create documents, send them
+    for signature, track signer status, download the sealed PDF, and
+    cancel documents - all with an API key scoped to one account.
+
+    Authentication: an API key, created in the dashboard (API keys
+    section) or via the key management endpoints below. Send it as
+    `Authorization: Bearer ss_...` or as an `X-Api-Key: ss_...`
+    header. A key is shown once, at creation or rotation; only its
+    hash is stored, so a lost key cannot be recovered - revoke it and
+    create a new one.
+
+    The account is the identity: documents are owned by the key's
+    account, the sender email is the account's email, and the web
+    product's limits apply exactly as on the web (free: 2 signers per
+    document, 1 pending document, 100 MB storage, 3 drafts; premium:
+    up to 20 signers, 5 GB storage, 10 drafts). Signing links are
+    never exposed through this API: no response carries a session
+    token or signing URL. Signers use the links emailed to them, and
+    the sender signs through the web dashboard.
+
+    Rate limits apply per key: 100 requests per minute, 5000 per
+    hour. A limited request answers 429 with an `error` message.
+
+    Webhooks (docs/webhooks.md): register an endpoint URL and the
+    events it receives, and every document event is delivered as a
+    signed JSON payload (HMAC over payload + timestamp, so
+    receivers can verify authenticity and reject replays). Delivery
+    failures retry with backoff and are logged per endpoint.
+    Endpoint management uses the web login, like API keys.
+
+    Errors always have the shape `{"error": "message"}`. A failed or
+    revoked key answers 401 with the generic message `invalid API
+    key` - no account detail ever leaks through authentication.
+    Versioning: the path carries the version (`/api/v1/`). Breaking
+    changes ship as a new version; v1 stays stable.
+servers:
+  - url: https://getsignseen.com/api/v1
+    description: Hosted service
+  - url: http://localhost:8000/api/v1
+    description: Local development
+tags:
+  - name: Documents
+    description: Document lifecycle through the public API.
+  - name: API keys
+    description: >-
+      Key management. These endpoints use the account's web login
+      (session / DRF token), never an API key, so a leaked key cannot
+      mint more keys. They live under /api/auth/, outside the /api/v1/
+      version prefix.
+  - name: Webhooks
+    description: >-
+      Signed webhook subscriptions for document events. Managed
+      under the account's web login, like API keys. See
+      docs/webhooks.md for the events, the payload, signature
+      verification, and retry behaviour.
+  - name: Two-step authentication
+    description: >-
+      Optional TOTP second factor for account sign-in. Managed
+      under the account's web login, never under an API key, so a
+      leaked key cannot change the account's second factor. See
+      docs/two-step-authentication.md. They live under /api/auth/,
+      outside the /api/v1/ version prefix.
+  - name: Single sign-on
+    description: >-
+      Sign-in via an organisation's OpenID Connect provider. The
+      flow is a browser redirect flow, not a JSON API: the login
+      page links to /api/auth/sso/login/, the provider redirects
+      back to /api/auth/sso/callback/, and the callback redirects
+      on to the frontend with a session token (or a two-step
+      challenge token). See docs/single-sign-on.md. They live under
+      /api/auth/, outside the /api/v1/ version prefix.
+security:
+  - ApiKeyAuth: []
+paths:
+  /api/v1/documents/:
+    get:
+      tags: [Documents]
+      summary: List the account's documents
+      parameters:
+        - name: status
+          in: query
+          description: Filter by document status.
+          schema:
+            type: string
+            enum: [draft, pending, signed, expired, cancelled]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Paginated list of the account's documents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Documents]
+      summary: Create a document from an upload
+      description: >-
+        Creates a draft (no sessions, no emails yet). Send it with
+        POST .../send/ once the signers are set. The sender email
+        defaults to the account's email; a different sender_email is
+        rejected. PDF, DOC, and DOCX uploads, 25 MB max. An
+        already-sealed file is rejected.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [title, file, signers]
+              properties:
+                title:
+                  type: string
+                  example: NDA - Acme Corp
+                file:
+                  type: string
+                  format: binary
+                sender_email:
+                  type: string
+                  format: email
+                  description: Defaults to the account's email.
+                signers:
+                  type: string
+                  description: >-
+                    JSON list of {"name", "email"} objects, in signing
+                    order. Free: 1-2 signers, and a second signer must
+                    be the sender. Premium: 1-20 signers.
+                  example: '[{"name": "Jane", "email": "jane@example.com"}]'
+                signing_mode:
+                  type: string
+                  enum: [sequential, parallel]
+                  default: sequential
+                  description: Sequential signing is premium; free accounts are forced to parallel.
+                photo_required:
+                  type: boolean
+                  default: false
+                  description: Premium only; ignored for free accounts.
+                signing_deadline:
+                  type: string
+                  description: >-
+                    Signing deadline as a date (YYYY-MM-DD, the end of
+                    that day, UTC) or an ISO datetime. Must be in the
+                    future and within 30 days. Without one the deadline
+                    defaults at send to the 30-day signing-link expiry,
+                    and the links expire at the deadline.
+                reminders_enabled:
+                  type: boolean
+                  default: true
+                  description: >-
+                    Automatic deadline reminders for this document
+                    (7, 3, and 1 days before the deadline). Turn off to
+                    send none.
+      responses:
+        "201":
+          description: Draft created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/LimitExceeded"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/:
+    get:
+      tags: [Documents]
+      summary: Get a document and its signer status
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The document, with per-signer status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/send/:
+    post:
+      tags: [Documents]
+      summary: Send a draft for signature
+      description: >-
+        Creates one signing session per signer, in list order, flips
+        the draft to pending, and emails each signer their signing
+        link. The response carries signer status, never the links.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "201":
+          description: Document sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, signers]
+                properties:
+                  document:
+                    $ref: "#/components/schemas/Document"
+                  signers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Signer"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LimitExceeded"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/signers/:
+    get:
+      tags: [Documents]
+      summary: List a document's signers and their status
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: Per-signer status, in signing order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Signer"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/sealed/:
+    get:
+      tags: [Documents]
+      summary: Download the sealed PDF
+      description: >-
+        Available once the document is signed. Before the seal there
+        is no final file, so a draft, pending, expired, or cancelled
+        document answers 409.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The sealed PDF.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The document is not signed yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/documents/{doc_id}/cancel/:
+    post:
+      tags: [Documents]
+      summary: Cancel (void) a draft or pending document
+      description: >-
+        Pending sessions are expired with the document, so no signing
+        link survives the cancel. A signed, expired, or
+        already-cancelled document cannot be cancelled.
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: The cancelled document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The document cannot be cancelled in its current status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/auth/api-keys/:
+    get:
+      tags: [API keys]
+      summary: List the account's API keys
+      description: >-
+        The raw key is never returned here - only the prefix, name,
+        and timestamps. Use the account's web login for this endpoint.
+      security:
+        - WebAuth: []
+      responses:
+        "200":
+          description: The account's keys, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [API keys]
+      summary: Create an API key
+      description: >-
+        The raw key is returned once, in this response only - copy it
+        now, it cannot be recovered. At most 10 active keys per
+        account.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 120
+                  example: CI runner
+      responses:
+        "201":
+          description: Key created; the `key` field is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The account already has 10 active keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/api-keys/{key_id}/revoke/:
+    post:
+      tags: [API keys]
+      summary: Revoke an API key
+      description: The key stops working immediately.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "200":
+          description: The revoked key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The key is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/api-keys/{key_id}/rotate/:
+    post:
+      tags: [API keys]
+      summary: Rotate an API key
+      description: >-
+        Revokes the old key and mints a replacement with the same
+        name, in one call. The new raw key is returned once, in this
+        response only. A revoked key cannot be rotated.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "201":
+          description: Replacement key created; the `key` field is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyCreated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The key is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/login/two-step/:
+    post:
+      tags: [Two-step authentication]
+      summary: Complete sign-in with the second factor
+      description: >-
+        Second step of sign-in for a two-step account. The
+        challenge token came from the password or Google sign-in
+        after the first factor checked out. Present a TOTP code
+        from the authenticator app, or a single-use recovery code.
+        Too many failed attempts invalidate the challenge, so the
+        sign-in must start over. A wrong code, an expired
+        challenge, and an unknown token all answer the same 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token]
+              properties:
+                challenge_token:
+                  type: string
+                  description: The challenge token from the first-factor sign-in.
+                code:
+                  type: string
+                  description: The 6-digit TOTP code from the authenticator app.
+                  example: "123456"
+                recovery_code:
+                  type: string
+                  description: A single-use recovery code, instead of the TOTP code.
+                  example: ABCD-EFGH-IJKL
+      responses:
+        "200":
+          description: Signed in; the session token is returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, account]
+                properties:
+                  token:
+                    type: string
+                    description: DRF session token for the web login.
+                  account:
+                    type: object
+                    description: The account payload, including two_step_enabled.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/auth/sso/providers/:
+    get:
+      tags: [Single sign-on]
+      summary: List the active SSO providers
+      description: >-
+        The providers configured for this deployment, for the login
+        page's sign-in buttons. Public: name and domain only.
+      responses:
+        "200":
+          description: Active providers, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, domain]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    name:
+                      type: string
+                      example: Acme Corp
+                    domain:
+                      type: string
+                      description: Email domain the provider serves, or empty.
+                      example: acme.example
+  /api/auth/sso/login/:
+    get:
+      tags: [Single sign-on]
+      summary: Start sign-in with a provider
+      description: >-
+        Redirects the browser to the provider's authorization
+        endpoint (authorization code flow with PKCE). State is
+        signed and expires after 10 minutes.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "302":
+          description: Redirect to the provider's authorization endpoint.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: The provider could not be reached.
+  /api/auth/sso/callback/:
+    get:
+      tags: [Single sign-on]
+      summary: Finish sign-in from the provider
+      description: >-
+        The provider redirects here with a code; the backend
+        exchanges it, verifies the RS256 ID token against the
+        provider's JWKS, resolves the account by verified email
+        (linking to an existing account, never duplicating it),
+        and redirects to the frontend callback page with a session
+        token, a two-step challenge token, or an error message. A
+        provider refusal, a bad state, or an unverifiable answer
+        all redirect with an error instead of signing in.
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          description: Set by the provider when it refuses the sign-in.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: >-
+            Redirect to the frontend SSO callback page
+            (/login/sso) with token, challenge_token, or error.
+  /api/auth/two-step/setup/:
+    post:
+      tags: [Two-step authentication]
+      summary: Start two-step setup
+      description: >-
+        Mints a TOTP secret and holds it pending until the account
+        proves it by entering a valid code (confirm). Returns the
+        secret and otpauth:// URI for the authenticator app (QR
+        code or manual entry). Starting setup again replaces the
+        pending secret. 409 when two-step is already enabled.
+      security:
+        - WebAuth: []
+      responses:
+        "200":
+          description: Pending secret created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoStepSetup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is already enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/confirm/:
+    post:
+      tags: [Two-step authentication]
+      summary: Confirm setup and enable two-step
+      description: >-
+        A valid TOTP code for the pending secret enables two-step
+        and mints the ten recovery codes, returned once. A wrong
+        code leaves setup in progress.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: Two-step enabled; recovery codes shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is already enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/disable/:
+    post:
+      tags: [Two-step authentication]
+      summary: Disable two-step
+      description: >-
+        Requires the second factor itself - a TOTP code, or a
+        recovery code - so a stolen session token alone cannot
+        strip the account's second factor. All recovery codes are
+        deleted with it.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+                recovery_code:
+                  type: string
+                  example: ABCD-EFGH-IJKL
+      responses:
+        "200":
+          description: Two-step disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: two-step authentication disabled
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is not enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/two-step/recovery-codes/:
+    post:
+      tags: [Two-step authentication]
+      summary: Generate fresh recovery codes
+      description: >-
+        Replaces the account's recovery codes with a fresh set,
+        returned once. Requires a current TOTP code - a recovery
+        code cannot mint its own replacements.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: Fresh recovery codes, shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Two-step authentication is not enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/webhooks/:
+    get:
+      tags: [Webhooks]
+      summary: List the account's webhook endpoints
+      description: >-
+        The signing secret is never returned here - only the prefix,
+        URL, events, and status. Use the account's web login for
+        this endpoint.
+      security:
+        - WebAuth: []
+      responses:
+        "200":
+          description: The account's endpoints, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/WebhookEndpoint"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Webhooks]
+      summary: Register a webhook endpoint
+      description: >-
+        The raw signing secret is returned once, in this response
+        only - copy it now, it cannot be recovered. At most 10
+        active endpoints per account. The URL must be https (http
+        is allowed only for localhost). Omitting `events`
+        subscribes to every event.
+      security:
+        - WebAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  example: https://example.com/hooks/signseen
+                events:
+                  type: array
+                  description: Subscribed events; omitted means all.
+                  items:
+                    type: string
+                    enum: [document.sent, document.viewed, document.signed, document.completed, document.declined, document.expired]
+      responses:
+        "201":
+          description: Endpoint created; the `secret` field is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointCreated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The account already has 10 active endpoints.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/auth/webhooks/{endpoint_id}/:
+    get:
+      tags: [Webhooks]
+      summary: Get a webhook endpoint
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+      responses:
+        "200":
+          description: The endpoint.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpoint"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Webhooks]
+      summary: Update a webhook endpoint
+      description: >-
+        Only the fields present are changed. Re-enabling an endpoint
+        (`is_active: true`) resets its failure count and disabled
+        stamp, so its pending deliveries become retryable again.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  format: uri
+                events:
+                  type: array
+                  items:
+                    type: string
+                    enum: [document.sent, document.viewed, document.signed, document.completed, document.declined, document.expired]
+                is_active:
+                  type: boolean
+      responses:
+        "200":
+          description: The updated endpoint.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpoint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Webhooks]
+      summary: Delete a webhook endpoint
+      description: The endpoint and its delivery log are removed.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/auth/webhooks/{endpoint_id}/rotate/:
+    post:
+      tags: [Webhooks]
+      summary: Rotate an endpoint's signing secret
+      description: >-
+        Mints a fresh secret for the endpoint. The new raw secret is
+        returned once, in this response only. Deliveries signed with
+        the old secret stop verifying immediately. The endpoint's
+        URL, events, and delivery history are untouched.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+      responses:
+        "200":
+          description: The endpoint with the new `secret`, shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointCreated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/auth/webhooks/{endpoint_id}/deliveries/:
+    get:
+      tags: [Webhooks]
+      summary: List an endpoint's deliveries
+      description: >-
+        The delivery log, newest first: the event payload that was
+        sent, the delivery status, the attempt count, and the last
+        failure.
+      security:
+        - WebAuth: []
+      parameters:
+        - $ref: "#/components/parameters/EndpointId"
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Paginated delivery log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        API key, sent as `Authorization: Bearer ss_...`. An
+        `X-Api-Key: ss_...` header is accepted as an alternative.
+    WebAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        The account's web login: a DRF token
+        (`Authorization: Token ...`) or a session. Key management
+        only - API keys never authenticate these endpoints.
+  parameters:
+    DocId:
+      name: doc_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KeyId:
+      name: key_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    EndpointId:
+      name: endpoint_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: The request was invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing, invalid, or revoked API key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: invalid API key
+    NotFound:
+      description: >-
+        No such document or key for this account. A document or key
+        owned by another account answers the same 404.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    LimitExceeded:
+      description: A plan limit blocks the action.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Per-key rate limit exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: API rate limit exceeded - try again later
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: invalid API key
+    Signer:
+      type: object
+      required: [id, signer_name, signer_email, status, order, signed_at, usable, waiting]
+      properties:
+        id:
+          type: string
+          format: uuid
+        signer_name:
+          type: string
+        signer_email:
+          type: string
+          format: email
+        status:
+          type: string
+          enum: [pending, signed, expired]
+        order:
+          type: integer
+          description: Position in the signing order (0-based).
+        signed_at:
+          type: string
+          format: date-time
+          nullable: true
+        usable:
+          type: boolean
+          description: True when the signer can sign now (pending, unexpired, and their turn in a sequential flow).
+        waiting:
+          type: boolean
+          description: True when an earlier signer in the sequence has not signed yet.
+    Document:
+      type: object
+      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signing_deadline, reminders_enabled, signer_list, signers, sealed_available, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          type: string
+          enum: [draft, pending, signed, expired, cancelled]
+        source:
+          type: string
+          enum: [upload, url]
+        original_filename:
+          type: string
+        sender_email:
+          type: string
+          format: email
+        signing_mode:
+          type: string
+          enum: [sequential, parallel]
+        photo_required:
+          type: boolean
+        signing_deadline:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            The signing deadline. Null until the document is sent,
+            when it defaults to the signing links' expiry (30 days
+            from sending). The links expire at this deadline.
+        reminders_enabled:
+          type: boolean
+          description: Whether automatic deadline reminders are on for this document.
+        signer_list:
+          type: array
+          description: The signer list, in signing order.
+          items:
+            type: object
+            required: [name, email]
+            properties:
+              name:
+                type: string
+              email:
+                type: string
+                format: email
+        signers:
+          type: array
+          description: Per-signer status; empty while the document is a draft.
+          items:
+            $ref: "#/components/schemas/Signer"
+        sealed_available:
+          type: boolean
+          description: True once the document is signed and the sealed PDF can be downloaded.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DocumentList:
+      type: object
+      required: [documents, page, page_size, total]
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Document"
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+    ApiKey:
+      type: object
+      required: [id, name, key_prefix, last_used_at, revoked_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key_prefix:
+          type: string
+          description: First 12 characters of the key, for identification. The full key is never returned after creation.
+          example: ss_AbCdEfGhIj
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    ApiKeyCreated:
+      allOf:
+        - $ref: "#/components/schemas/ApiKey"
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: The full key, shown once. Copy it now - it cannot be recovered.
+              example: ss_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg
+    TwoStepSetup:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          description: >-
+            The TOTP secret (base32), for manual entry in the
+            authenticator app. Shown once, at setup.
+          example: JBSWY3DPEHPK3PXP
+        otpauth_url:
+          type: string
+          description: >-
+            The otpauth:// URI for the same secret, shown as a QR
+            code by the profile page.
+          example: otpauth://totp/SignSeen:a%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=SignSeen
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          description: >-
+            Ten single-use recovery codes, shown once. Each works
+            for one sign-in or to disable two-step; only hashes
+            are stored.
+          items:
+            type: string
+            example: ABCD-EFGH-IJKL
+    WebhookEndpoint:
+      type: object
+      required: [id, url, events, secret_prefix, is_active, disabled_at, consecutive_failures, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          description: The receiver URL. https only, except http to localhost.
+          example: https://example.com/hooks/signseen
+        events:
+          type: array
+          description: Subscribed event types.
+          items:
+            type: string
+            enum: [document.sent, document.viewed, document.signed, document.completed, document.declined, document.expired]
+        secret_prefix:
+          type: string
+          description: First 12 characters of the signing secret, for identification. The full secret is never returned after creation or rotation.
+          example: whsec_AbCdEf
+        is_active:
+          type: boolean
+          description: False when the endpoint is disabled (manually, or automatically after repeated delivery failures).
+        disabled_at:
+          type: string
+          format: date-time
+          nullable: true
+        consecutive_failures:
+          type: integer
+          description: Failed delivery attempts in a row. Any success resets it to 0; reaching 5 disables the endpoint.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WebhookEndpointCreated:
+      allOf:
+        - $ref: "#/components/schemas/WebhookEndpoint"
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              type: string
+              description: The full signing secret, shown once. Copy it now - it cannot be recovered.
+              example: whsec_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg
+    WebhookEvent:
+      type: object
+      description: >-
+        The signed JSON payload posted to a webhook endpoint. It
+        carries the event type, the document id, every signer's
+        status, and timestamps - never a signing link, a session
+        token, a draft token, or a secret. Delivered with the
+        X-SignSeen-Signature (t=<timestamp>,v1=<HMAC-SHA256 over
+        "<timestamp>.<raw body>">), X-SignSeen-Timestamp, and
+        X-SignSeen-Event headers.
+      required: [id, type, created_at, document_id, document_title, document_status, sender_email, signer, signers]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The event id, shared across every endpoint the event was delivered to. Use it to deduplicate retries.
+        type:
+          type: string
+          enum: [document.sent, document.viewed, document.signed, document.completed, document.declined, document.expired]
+        created_at:
+          type: string
+          format: date-time
+        document_id:
+          type: string
+          format: uuid
+        document_title:
+          type: string
+        document_status:
+          type: string
+          enum: [draft, pending, signed, expired, cancelled]
+        sender_email:
+          type: string
+          format: email
+        signer:
+          type: object
+          nullable: true
+          description: The signer the event is about, or null for document-level events.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            email:
+              type: string
+              format: email
+            status:
+              type: string
+              enum: [pending, signed, expired]
+            signed_at:
+              type: string
+              format: date-time
+              nullable: true
+        signers:
+          type: array
+          description: Every signer on the document, in signing order, with their current status.
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              email:
+                type: string
+                format: email
+              status:
+                type: string
+                enum: [pending, signed, expired]
+              signed_at:
+                type: string
+                format: date-time
+                nullable: true
+        reason:
+          type: string
+          description: The signer's reason, on document.declined only, when they gave one.
+    WebhookDelivery:
+      type: object
+      required: [id, endpoint_id, event_type, event_id, document_id, payload, status, attempts, next_attempt_at, last_status_code, last_error, delivered_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [document.sent, document.viewed, document.signed, document.completed, document.declined, document.expired]
+        event_id:
+          type: string
+          format: uuid
+          description: The event id carried in the payload.
+        document_id:
+          type: string
+          format: uuid
+          nullable: true
+        payload:
+          $ref: "#/components/schemas/WebhookEvent"
+        status:
+          type: string
+          enum: [pending, delivered, failed]
+          description: pending means scheduled for (re)try; failed means retries are exhausted.
+        attempts:
+          type: integer
+          description: Delivery attempts so far (6 at most).
+        next_attempt_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the next retry is due; null once delivered or finally failed.
+        last_status_code:
+          type: integer
+          nullable: true
+        last_error:
+          type: string
+          description: The last failure, if any.
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    WebhookDeliveryList:
+      type: object
+      required: [deliveries, page, page_size, total]
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookDelivery"
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer

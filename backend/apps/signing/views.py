@@ -12,10 +12,12 @@ Signer flow (token-addressed, no account):
   GET  /api/sessions/<token>/                session + document info
   GET  /api/sessions/<token>/document/       the PDF to review
   POST /api/sessions/<token>/sign/           submit signature (+photo) -> sealed
+  POST /api/sessions/<token>/decline/        decline to sign (#261)
 """
 
 import base64
-from datetime import datetime, timezone as dt_timezone
+from datetime import date as date_cls
+from datetime import datetime, timedelta, timezone as dt_timezone
 import binascii
 import hashlib
 import json
@@ -43,6 +45,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.authentication import OptionalTokenAuthentication
+from apps.webhooks.events import emit_event_after_commit
 
 from .hashing import next_event_hash, record_event, verify_chain
 from .convert import ConversionError, convert_office_to_pdf, render_url_to_pdf
@@ -67,12 +70,20 @@ from .notifications import (
     send_viewed_alert,
 )
 from .trust import assess_photo, normalize_photo
-from .models import AuditEvent, Document, DocumentField, SigningSession
+from .models import (
+    AuditEvent,
+    Document,
+    DocumentField,
+    SigningReminder,
+    SigningSession,
+    default_session_expiry,
+)
 from .pdf import build_preview_pdf, build_signed_pdf_multi
 from .serializers import (
     AuditEventSerializer,
     DocumentFieldSerializer,
     DocumentSerializer,
+    SigningReminderSerializer,
     SigningSessionSerializer,
 )
 
@@ -80,6 +91,11 @@ log = logging.getLogger(__name__)
 
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024  # 25 MB free-tier cap (scope §3.6)
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+# Signing deadline (#266): the window a sender-set deadline must sit
+# in - the same 30 days the signing links live for (scope §3.6).
+# A deadline is a date; it is stored as the end of that day, UTC.
+MAX_DEADLINE_DAYS = 30
 
 UPLOAD_EXTENSIONS = {".pdf", ".doc", ".docx"}
 
@@ -178,6 +194,80 @@ def _photo_required(data, account) -> bool:
         and getattr(account, "is_authenticated", False)
         and account.is_premium
     )
+
+
+def parse_signing_deadline(data):
+    """The sender-set signing deadline (#266), from a create / PATCH /
+    send payload. Accepts a date ("YYYY-MM-DD", stored as the end of
+    that day, UTC) or a full ISO datetime (naive = UTC).
+
+    Returns (deadline, None) - deadline None when the key is absent
+    or empty, meaning "use the default at send" - or (None,
+    error_response) when the value is malformed, in the past, or
+    past the 30-day signing-link window.
+    """
+    raw = data.get("signing_deadline")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None, None
+    deadline = None
+    if isinstance(raw, datetime):
+        deadline = raw
+    elif isinstance(raw, date_cls):
+        deadline = datetime(
+            raw.year, raw.month, raw.day, 23, 59, 59, tzinfo=dt_timezone.utc
+        )
+    elif isinstance(raw, str):
+        raw = raw.strip()
+        try:
+            parsed_date = date_cls.fromisoformat(raw)
+        except ValueError:
+            parsed_date = None
+        if parsed_date is not None:
+            deadline = datetime(
+                parsed_date.year,
+                parsed_date.month,
+                parsed_date.day,
+                23,
+                59,
+                59,
+                tzinfo=dt_timezone.utc,
+            )
+        else:
+            try:
+                deadline = datetime.fromisoformat(raw)
+            except ValueError:
+                return None, _error(
+                    "signing_deadline must be a date (YYYY-MM-DD) "
+                    "or an ISO datetime"
+                )
+    else:
+        return None, _error(
+            "signing_deadline must be a date (YYYY-MM-DD) "
+            "or an ISO datetime"
+        )
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=dt_timezone.utc)
+    now = timezone.now()
+    if deadline <= now:
+        return None, _error("signing deadline must be in the future")
+    if deadline > now + timedelta(days=MAX_DEADLINE_DAYS):
+        return None, _error(
+            "signing deadline must be within 30 days - "
+            "the signing links expire after 30 days"
+        )
+    return deadline, None
+
+
+def _parse_reminders_enabled(data):
+    """The sender's per-document reminder switch (#266). Accepts JSON
+    booleans and form strings alike (the upload intake is multipart).
+    Absent = no change (the caller decides the default)."""
+    raw = data.get("reminders_enabled")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _error(message: str, code=status.HTTP_400_BAD_REQUEST) -> Response:
@@ -332,6 +422,10 @@ def create_document(request):
     if err is not None:
         return err
     signing_mode = _force_mode_for_tier(signing_mode, account)
+    deadline, err = parse_signing_deadline(request.data)
+    if err is not None:
+        return err
+    reminders_enabled = _parse_reminders_enabled(request.data)
     try:
         check_can_create_document(account, sender_email, len(pdf_bytes))
     except LimitExceeded as exc:
@@ -345,6 +439,10 @@ def create_document(request):
         source=Document.Source.UPLOAD,
         signing_mode=signing_mode,
         photo_required=_photo_required(request.data, account),
+        signing_deadline=deadline,
+        reminders_enabled=(
+            True if reminders_enabled is None else reminders_enabled
+        ),
         # Step 1 creates a draft (#89): no sessions, no emails until
         # the sender reviews and presses Send.
         status=Document.Status.DRAFT,
@@ -378,6 +476,10 @@ def create_document_from_url(request):
     if err is not None:
         return err
     signing_mode = _force_mode_for_tier(signing_mode, account)
+    deadline, err = parse_signing_deadline(request.data)
+    if err is not None:
+        return err
+    reminders_enabled = _parse_reminders_enabled(request.data)
     try:
         check_draft_limit(account, sender_email)
     except LimitExceeded as exc:
@@ -402,6 +504,10 @@ def create_document_from_url(request):
         source_url=url,
         signing_mode=signing_mode,
         photo_required=_photo_required(request.data, account),
+        signing_deadline=deadline,
+        reminders_enabled=(
+            True if reminders_enabled is None else reminders_enabled
+        ),
         status=Document.Status.DRAFT,
         signer_list=signers,
     )
@@ -530,6 +636,17 @@ def document_detail(request, doc_id):
         doc.signing_mode = _force_mode_for_tier(mode, account)
     if "photo_required" in request.data:
         doc.photo_required = _photo_required(request.data, account)
+    if "signing_deadline" in request.data:
+        # Empty clears it back to the default (the 30-day expiry,
+        # applied at send); a date must be future and in-window.
+        deadline, err = parse_signing_deadline(request.data)
+        if err is not None:
+            return err
+        doc.signing_deadline = deadline
+    if "reminders_enabled" in request.data:
+        enabled = _parse_reminders_enabled(request.data)
+        if enabled is not None:
+            doc.reminders_enabled = enabled
     if "signers" in request.data:
         signers, err = _parse_signer_list(
             request.data, doc.sender_email, account
@@ -555,24 +672,23 @@ def document_detail(request, doc_id):
     )
 
 
-@api_view(["POST"])
-@parser_classes([JSONParser, FormParser, MultiPartParser])
-@authentication_classes([OptionalTokenAuthentication])
-def send_document(request, doc_id):
-    """Step 3 Send (#89): turn a draft into a pending document.
+def send_draft(doc, account):
+    """Shared send core (#89 web flow + #260 public API): turn a draft
+    into a pending document.
 
     Creates one session per signer in list order, links the placed
     fields to their sessions, flips the draft to PENDING, and emails
     each signer their link + the document. Nothing is emailed before
     this call - that is the point of the draft flow. The free tier's
     1-pending-document limit is enforced here, at send time.
+
+    Returns (sessions, None) on success, or (None, error_response)
+    when a limit or the signer list blocks the send. The caller
+    checks draft ownership first; the transaction, field linking, and
+    invites live here so both callers send exactly the same way.
     """
-    doc = get_object_or_404(Document, pk=doc_id)
-    if not _is_draft_editor(request, doc):
-        return _error("only the sender can send this draft", 403)
     if doc.status != Document.Status.DRAFT:
-        return _error("only a draft can be sent", 409)
-    account = request.user if request.user.is_authenticated else None
+        return None, _error("only a draft can be sent", 409)
     is_premium = (
         account is not None
         and getattr(account, "is_authenticated", False)
@@ -581,7 +697,7 @@ def send_document(request, doc_id):
     try:
         signers = clean_signer_list(doc.signer_list, doc.sender_email, is_premium)
     except ValueError as exc:
-        return _error(str(exc))
+        return None, _error(str(exc))
     # Sequential mode: the sender countersigns last.
     if doc.signing_mode == Document.SigningMode.SEQUENTIAL:
         sender = doc.sender_email.strip().lower()
@@ -590,14 +706,30 @@ def send_document(request, doc_id):
         )
     max_ref = max((f.signer_index for f in doc.fields.all()), default=-1)
     if max_ref >= len(signers):
-        return _error(
+        return None, _error(
             "some fields are assigned to a signer that was removed - "
             "delete those fields or add the signer back"
         )
     try:
         check_pending_limit(account, doc.sender_email)
     except LimitExceeded as exc:
-        return _error(str(exc), 409)
+        return None, _error(str(exc), 409)
+
+    # Signing deadline (#266): a sender-set deadline is the hard
+    # cutoff - the sessions expire at it, so signing past it is
+    # refused the same way as any expired link. Without one the
+    # deadline is the sessions' own 30-day expiry. A deadline that
+    # has passed since the draft was made blocks the send: the sender
+    # picks a later date instead of sending a document that is
+    # already late.
+    now = timezone.now()
+    deadline = doc.signing_deadline
+    if deadline is not None and deadline <= now:
+        return None, _error(
+            "signing deadline has passed - choose a later date", 409
+        )
+    if deadline is None:
+        deadline = now + timedelta(days=MAX_DEADLINE_DAYS)
 
     with transaction.atomic():
         sessions = []
@@ -607,6 +739,7 @@ def send_document(request, doc_id):
                 signer_name=signer["name"],
                 signer_email=signer["email"],
                 order=order,
+                expires_at=deadline,
             )
             record_event(
                 session,
@@ -625,7 +758,10 @@ def send_document(request, doc_id):
             field.save(update_fields=["session"])
         doc.signer_list = signers
         doc.status = Document.Status.PENDING
-        doc.save(update_fields=["signer_list", "status", "updated_at"])
+        doc.signing_deadline = deadline
+        doc.save(
+            update_fields=["signer_list", "status", "signing_deadline", "updated_at"]
+        )
 
     # Email delivery (#13): a pre-defined signer whose session is
     # already active (first in sequence, or any signer in parallel
@@ -637,6 +773,32 @@ def send_document(request, doc_id):
                 send_signer_invite(doc, session)
             except Exception:
                 log.exception("signer-invite email failed")
+    # Webhook event (#261): the document is now pending signature.
+    # Deferred to commit (immediate here - the send transaction
+    # already committed), so a failed send emits nothing.
+    emit_event_after_commit("document.sent", doc)
+    return sessions, None
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def send_document(request, doc_id):
+    """Step 3 Send (#89): turn a draft into a pending document.
+
+    Creates one session per signer in list order, links the placed
+    fields to their sessions, flips the draft to PENDING, and emails
+    each signer their link + the document. Nothing is emailed before
+    this call - that is the point of the draft flow. The free tier's
+    1-pending-document limit is enforced here, at send time.
+    """
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_draft_editor(request, doc):
+        return _error("only the sender can send this draft", 403)
+    account = request.user if request.user.is_authenticated else None
+    sessions, err = send_draft(doc, account)
+    if err is not None:
+        return err
     return Response(
         {
             "document": DocumentSerializer(
@@ -646,6 +808,66 @@ def send_document(request, doc_id):
             "sessions": SigningSessionSerializer(sessions, many=True).data,
         },
         status=status.HTTP_201_CREATED,
+    )
+
+
+def _is_sender(request, doc) -> bool:
+    """True when the caller is the document's sender: the authenticated
+    owner, or anyone holding the draft token. Anonymous senders hold
+    the token from creation, and it stays the sender credential after
+    send - it authorizes the reminders endpoint (#266) the same way
+    it authorizes draft edits."""
+    if request.user.is_authenticated and doc.owner_id == request.user.pk:
+        return True
+    token = _draft_token(request)
+    return bool(token) and token == doc.draft_token
+
+
+@api_view(["GET", "POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def document_reminders(request, doc_id):
+    """Reminder history + per-document switch (#266).
+
+    GET: every reminder sent for this document, oldest first, with
+    the session, milestone, address, and time - the sender's view of
+    who was reminded and when. POST {"reminders_enabled": bool}
+    turns automatic reminders on or off for a draft or pending
+    document; a signed, expired, or cancelled document is already
+    decided, so the switch is rejected there. A reminder is not a
+    signature event: this endpoint never writes audit events or
+    webhook events.
+    """
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_sender(request, doc):
+        return _error("only the sender can see reminders", 403)
+    if request.method == "GET":
+        reminders = SigningReminder.objects.filter(
+            session__document=doc
+        ).select_related("session")
+        return Response(
+            {
+                "document_id": str(doc.id),
+                "reminders_enabled": doc.reminders_enabled,
+                "signing_deadline": doc.signing_deadline,
+                "reminders": SigningReminderSerializer(
+                    reminders, many=True
+                ).data,
+            }
+        )
+    enabled = _parse_reminders_enabled(request.data)
+    if enabled is None:
+        return _error("reminders_enabled is required")
+    if doc.status not in (Document.Status.DRAFT, Document.Status.PENDING):
+        return _error(
+            "reminders can only be changed while the document is "
+            "a draft or pending",
+            409,
+        )
+    doc.reminders_enabled = enabled
+    doc.save(update_fields=["reminders_enabled", "updated_at"])
+    return Response(
+        {"document_id": str(doc.id), "reminders_enabled": doc.reminders_enabled}
     )
 
 
@@ -915,6 +1137,10 @@ def create_session(request, doc_id):
         signer_name=signer_name,
         signer_email=signer_email,
         order=doc.sessions.count(),
+        # A session added after send never outlives the document's
+        # deadline (#266): it expires at the deadline, or the
+        # 30-day default when the document has none set.
+        expires_at=doc.signing_deadline or default_session_expiry(),
     )
     record_event(
         session,
@@ -1071,6 +1297,10 @@ def get_session(request, token):
             send_viewed_alert(session.document, session)
         except Exception:
             log.exception("viewed-alert email failed")
+        # Webhook event (#261): first view of a live pending session.
+        emit_event_after_commit(
+            "document.viewed", session.document, session
+        )
     return Response(SigningSessionSerializer(session).data)
 
 
@@ -1351,6 +1581,14 @@ def submit_signature(request, token):
                 },
             )
 
+    # Webhook events (#261): one per signer who signs, plus
+    # completed when this signature sealed the document. Deferred
+    # to commit (immediate here - the ceremony transaction already
+    # committed), so a failed submission emits nothing.
+    emit_event_after_commit("document.signed", doc, session)
+    if sealed is not None:
+        emit_event_after_commit("document.completed", doc, session)
+
     if sealed is not None:
         # Outside the transaction: email the signed copies (best-effort;
         # a mail failure must never fail a completed signing). Fires
@@ -1381,6 +1619,62 @@ def submit_signature(request, token):
             "document": DocumentSerializer(doc).data,
             "audit_seal": sealed.hash if sealed is not None else submitted.hash,
             "chain_valid": verify_chain(session),
+        }
+    )
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser])
+@authentication_classes([])
+def decline_session(request, token):
+    """Decline to sign (#261): the signer refuses the document.
+
+    Possession of the session token is the auth, like the sign
+    endpoint. A usable session becomes EXPIRED, so its signing link
+    is dead; the document itself stays pending for its other
+    signers, and the sender can still cancel it. A declined
+    sequential signer blocks the later signers in the sequence -
+    that is the signer's choice, and the sender sees it in the
+    document's signer status. An optional short reason (at most 500
+    characters) is recorded in the audit trail and in the
+    document.declined webhook payload. A session that is already
+    signed, expired, or not yet active cannot be declined.
+    """
+    session = get_object_or_404(SigningSession, token=token)
+    if not session.is_usable():
+        return _error(
+            "session is expired, already signed, or not yet active", 410
+        )
+    reason = request.data.get("reason")
+    if reason is not None:
+        if not isinstance(reason, str):
+            return _error("reason must be a string")
+        reason = reason.strip()
+        if len(reason) > 500:
+            return _error("reason must be at most 500 characters")
+    session.status = SigningSession.Status.EXPIRED
+    session.save(update_fields=["status"])
+    record_event(
+        session,
+        "session.declined",
+        {
+            "document_id": str(session.document_id),
+            "reason": reason or "",
+        },
+    )
+    emit_event_after_commit(
+        "document.declined", session.document, session, reason=reason or None
+    )
+    return Response(
+        {
+            "status": "declined",
+            "document_id": str(session.document_id),
+            "signer": {
+                "id": str(session.id),
+                "name": session.signer_name,
+                "email": session.signer_email,
+                "status": session.status,
+            },
         }
     )
 
