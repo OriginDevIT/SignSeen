@@ -144,7 +144,11 @@ test("draw a box, seal it, and verify the sealed document", async ({
 
   // --- The sealed document verifies as valid on /verify -----------------
   const api = await request.newContext({ baseURL: API_URL });
-  const docRes = await api.get(`/api/documents/${docId}/`);
+  // File links are issued only to credential holders (#308): present
+  // the signer session token.
+  const docRes = await api.get(`/api/documents/${docId}/`, {
+    headers: { "X-Session-Token": token },
+  });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
   expect(doc.status).toBe("signed");
