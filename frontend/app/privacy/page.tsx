@@ -3,14 +3,13 @@ import LegalDoc from "../../components/LegalDoc";
 export const metadata = { title: "Privacy Policy - SignSeen" };
 
 /**
- * DRAFT - prepared in-house for attorney review before public launch
- * (issue #37). Every statement here is written to match what the code
- * actually does; if the implementation changes, this page must change
- * with it.
+ * DRAFT - prepared in-house for attorney review before public launch.
+ * Every statement here is written to match what the code actually
+ * does; if the implementation changes, this page must change with it.
  */
 export default function PrivacyPage() {
   return (
-    <LegalDoc title="Privacy Policy" updated="October 21, 2026">
+    <LegalDoc title="Privacy Policy" updated="December 11, 2026">
       <p>
         This policy describes what Origin Development &amp; IT (“ODIT”,
         “we”) collects when you use the hosted SignSeen service at
@@ -29,27 +28,73 @@ export default function PrivacyPage() {
           Google sign-in, in which case Google provides your verified
           email address and, for a new account, your name. Free-tier
           senders who never create an account give us only an email
-          address per document.
+          address per document. Premium accounts may also store custom
+          branding: a brand name, a brand color, and a logo image.
         </li>
         <li>
-          <strong>Documents:</strong> the files you upload, the fields you
-          place on them, and the signed PDFs and audit records the
-          service generates.
+          <strong>Single sign-on:</strong> where an organization’s
+          identity provider is configured for single sign-on via OpenID
+          Connect, the provider confirms your identity to us and provides
+          your email address and a subject identifier for your account
+          at that provider. We store the link between your account, the
+          provider, and that subject identifier so later sign-ins resolve
+          to the same account. Provider client secrets are stored
+          encrypted.
+        </li>
+        <li>
+          <strong>Two-step authentication:</strong> if you enable it, we
+          store an encrypted authenticator (TOTP) secret and hashed
+          recovery codes. The plaintext secret and recovery codes are
+          shown once, at setup.
+        </li>
+        <li>
+          <strong>Documents:</strong> the files you upload (or that we
+          fetch from a web address you provide), the original filename
+          and source address where applicable, the fields you place on
+          them, the signer list on a draft, and the signed PDFs and
+          audit records the service generates.
         </li>
         <li>
           <strong>Signer information:</strong> the signer’s name and
           email address (provided by the sender or by the signer),
           the drawn signature image, and - only when a document requests
           it and the signer consents - a witness photo taken at signing.
+          The signed PDF’s certificate record includes each signer’s
+          name, email address, signature, witness photo where one was
+          provided, and signing timestamps, and is delivered with the
+          signed PDF to the parties.
         </li>
         <li>
           <strong>Signing evidence:</strong> for each signing session the
           service records timestamps, the document’s identifier, the
           signer’s IP address and browser/device information, and a
           hash-chained log of events (session created, document viewed,
-          signature submitted, document sealed). The witness photo’s
-          embedded timestamp is compared against the server clock as an
-          anti-spoofing signal and the result is recorded.
+          fields completed, signature submitted, signer declined,
+          document sealed). The witness photo’s embedded timestamp is
+          compared against the server clock as an anti-spoofing signal
+          and the result is recorded. Signing deadlines and automatic
+          reminder sends are also recorded, including which signer was
+          reminded, for which milestone, and when.
+        </li>
+        <li>
+          <strong>API keys, webhooks, and MCP:</strong> account holders
+          may create API keys for the public API and the MCP server. We
+          store each key’s name, a short prefix, a hash of the key (the
+          raw key is shown once and never stored), and when it was last
+          used. If you configure webhook endpoints, we store the
+          endpoint address, the events it subscribes to, an encrypted
+          signing secret, and delivery records including the event
+          payload, delivery status, attempt count, and errors. The MCP
+          server uses the same API key and creates no separate store of
+          your data.
+        </li>
+        <li>
+          <strong>Verification checks:</strong> on the public verify
+          page, the on-device check reads and hashes the file on the
+          checker’s own device; only document identifiers and hashes
+          are sent to us, and the file itself never leaves the device.
+          The upload check sends the file to us to be checked; uploaded
+          files are checked and not stored.
         </li>
         <li>
           <strong>Payment information:</strong> subscriptions are
@@ -67,9 +112,11 @@ export default function PrivacyPage() {
 
       <h2>2. How we use it</h2>
       <ul>
-        <li>To operate the service: deliver signing links, run the signing ceremony, assemble signed PDFs, and deliver copies to senders and signers.</li>
+        <li>To operate the service: deliver signing links, run the signing ceremony (including an embedded ceremony a sender places in another site), assemble signed PDFs, and deliver copies to senders and signers.</li>
         <li>To maintain the audit record that makes a signed document verifiable.</li>
-        <li>To send transactional email: signing invitations, completion copies, signing alerts (premium, opt-out available), password resets, and billing notices.</li>
+        <li>To send transactional email: signing invitations, deadline reminders, completion copies, signing alerts (premium, opt-out available), password resets, terms-change notices, and billing notices.</li>
+        <li>To operate the public API, webhooks, and MCP server at an account holder’s direction, including delivering signed event notifications to the endpoints the account holder configured.</li>
+        <li>To authenticate you, including through Google sign-in, a configured single sign-on provider, and two-step authentication where enabled.</li>
         <li>To bill premium subscriptions and apply the account lifecycle described in the Terms.</li>
         <li>To secure the service: detect fraud, forged signatures, and abuse, and to enforce rate and tier limits.</li>
         <li>To answer support requests.</li>
@@ -89,13 +136,32 @@ export default function PrivacyPage() {
           its audit record are delivered to the sender and (where an
           email was provided) the signer. Anyone with a document’s
           tracking link can see that document’s status, the names and
-          email addresses of its signers, and when each signer signed.
+          email addresses of its signers, and when each signer signed,
+          along with the document title and the sender’s email address.
+          A signing link itself is only ever shown to the signer it
+          belongs to; a sender does not see a counterparty’s signing
+          link.
+        </li>
+        <li>
+          <strong>Embedded signing:</strong> where a sender embeds a
+          signing ceremony in another website or application, that host
+          presents the one signer’s ceremony. The embedded session
+          exposes that signer’s session only, not other signers or their
+          links.
+        </li>
+        <li>
+          <strong>Webhook endpoints:</strong> event notifications are
+          delivered to the endpoints an account holder configured. The
+          payload describes the document and its signers (names, email
+          addresses, and signing status). Account holders are
+          responsible for the endpoints they configure.
         </li>
         <li>
           <strong>Service providers:</strong> cloud hosting (Google Cloud
-          Platform), email delivery, payment processing (Stripe), and
-          support tooling (GoHighLevel) process data on our behalf under
-          their own security and privacy terms.
+          Platform), email delivery, payment processing (Stripe),
+          Google sign-in, a configured single sign-on identity provider,
+          and support tooling (GoHighLevel) process data on our behalf
+          under their own security and privacy terms.
         </li>
         <li>
           <strong>Legal obligations:</strong> we may disclose information
@@ -106,14 +172,17 @@ export default function PrivacyPage() {
 
       <h2>4. How we protect it</h2>
       <p>
-        Data is encrypted in transit (TLS) and at rest on our hosting
-        infrastructure. Audit events are hash-chained so tampering with
-        the record is detectable. Access to production systems is
-        restricted to the operator. Passwords are stored only as salted
-        hashes, and signing links use unguessable tokens. No system is
-        perfectly secure, and we do not promise absolute security - but
-        the protections above are implemented in the service itself, not
-        just promised here.
+        Data is encrypted in transit (TLS), and stored data sits on
+        hosting infrastructure with encryption at rest. Audit events are
+        hash-chained so tampering with the record is detectable. Access
+        to production systems is restricted to the operator. Passwords
+        are stored only as salted hashes, API keys only as hashes, and
+        signing links use unguessable tokens. Two-step authenticator
+        secrets, single sign-on client secrets, and webhook signing
+        secrets are stored encrypted, and recovery codes are stored
+        hashed. No system is perfectly secure, and we do not promise
+        absolute security - but the protections above are implemented
+        in the service itself, not just promised here.
       </p>
 
       <h2>5. How long we keep it</h2>
@@ -143,6 +212,20 @@ export default function PrivacyPage() {
           documents are permanently removed 180 days later.
         </li>
         <li>
+          <strong>Verification uploads:</strong> files sent to the
+          upload check are checked and not stored. The on-device check
+          sends only identifiers and hashes, never the file.
+        </li>
+        <li>
+          <strong>Account deletion:</strong> closing an account cancels
+          any recorded subscription first, then deletes the account and
+          the documents and files it owns, together with its API keys,
+          webhook endpoints and delivery records, recovery codes, and
+          single sign-on links. Documents owned by other accounts -
+          including documents the closing account only signed - are not
+          deleted, so a counterparty’s signing record survives.
+        </li>
+        <li>
           <strong>Backups and logs:</strong> routine backups and security
           logs rotate on a short cycle and may retain copies briefly
           after deletion from the live service.
@@ -152,7 +235,8 @@ export default function PrivacyPage() {
       <h2>6. Your choices and rights</h2>
       <ul>
         <li>You can view, download, and delete your documents from your dashboard at any time.</li>
-        <li>You can opt out of signing alerts (premium) in your account settings; transactional emails about your own documents cannot be opted out of while you use the service.</li>
+        <li>You can opt out of signing alerts (premium) in your account settings, and a sender can turn deadline reminders off for a document. Transactional emails about your own documents cannot be opted out of while you use the service.</li>
+        <li>You can revoke or rotate API keys, disable webhook endpoints, and turn two-step authentication off from your account settings.</li>
         <li>
           You may request access to, correction of, or deletion of your
           personal information by contacting us. Signers who never made
@@ -161,10 +245,12 @@ export default function PrivacyPage() {
           locate the signing record.
         </li>
         <li>
-          Deleting your account starts the removal schedule in Section
-          5. Some audit information may be retained where the law
-          requires it or where a counterparty to a completed signing has
-          a legitimate need for the record.
+          You can close and delete your account at any time, with the
+          effect described in Section 5. Some audit information may be
+          retained where the law requires it or where a counterparty to
+          a completed signing has a legitimate need for the record -
+          in particular, a document owned by another account is not
+          deleted when your account closes.
         </li>
       </ul>
 

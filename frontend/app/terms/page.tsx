@@ -3,14 +3,14 @@ import LegalDoc from "../../components/LegalDoc";
 export const metadata = { title: "Terms of Service - SignSeen" };
 
 /**
- * DRAFT - prepared in-house for attorney review before public launch
- * (issue #37). Drafting direction: maximum liability release for the
- * operator, honest commitments on data protection as implemented
+ * DRAFT - prepared in-house for attorney review before public launch.
+ * Drafting direction: liability capped at the amounts paid for the
+ * service, honest commitments on data protection as implemented
  * in the code.
  */
 export default function TermsPage() {
   return (
-    <LegalDoc title="Terms of Service" updated="October 21, 2026">
+    <LegalDoc title="Terms of Service" updated="December 11, 2026">
       <p>
         These Terms of Service (the “Terms”) govern your use of SignSeen,
         an electronic signature service operated by Origin Development
@@ -28,11 +28,15 @@ export default function TermsPage() {
         your signer signs it on their device (with an optional
         photographic witness), and we assemble a signed PDF with a
         tamper-evident audit record. Anyone can check a sealed document
-        on the public verify page. The free tier covers one document
-        pending signature at a time with up to two signers; Premium
-        ($5/month or $50/year) adds storage, more signers, and the other
-        features listed in Section 4. These Terms are governed by the
-        laws of the State of Illinois.
+        on the public verify page, including a check that runs on their
+        own device without uploading the file. The free tier covers one
+        document pending signature at a time with up to two signers,
+        counting you as the sender; Premium ($5/month or $50/year)
+        adds storage, up to 20 signers, and the other features listed
+        in Section 4. Account holders also get a public API with API
+        keys, signed webhooks, embedded signing, and an MCP server for
+        AI assistants, all subject to the limits of their plan. These
+        Terms are governed by the laws of the State of Illinois.
       </p>
 
       <nav aria-label="Contents">
@@ -57,8 +61,28 @@ export default function TermsPage() {
         their signature on a device, optionally provides a photographic
         witness image, and the service assembles a signed PDF with a
         tamper-evident audit record (timestamps, device information, and
-        a hash-chained event log). SignSeen is designed to support
-        signatures under laws such as the U.S. ESIGN Act and UETA.
+        a hash-chained event log). A signer may also decline to sign,
+        which is recorded in the audit record. SignSeen is designed to
+        support signatures under laws such as the U.S. ESIGN Act and
+        UETA. It does not provide qualified or advanced electronic
+        signatures under eIDAS, and it does not embed a PAdES signature.
+      </p>
+      <p>
+        A sealed document can be checked on the public verify page in
+        two ways: an on-device check, where the file is read and hashed
+        on the checker’s own device and only identifiers and hashes are
+        sent to us, and an upload check, where the file is uploaded,
+        checked, and not stored. Verification reports whether the file
+        matches the audit record; it does not decide whether a signature
+        is legally valid.
+      </p>
+      <p>
+        Signing can also be embedded: a sender can place one signer’s
+        signing ceremony inside another website or application. The
+        embedded ceremony covers that signer’s session only. The same
+        signing record, audit trail, and these Terms apply whether a
+        document is sent from the website, through the public API, or
+        through the MCP server.
       </p>
       <p>
         SignSeen is not a law firm and provides no legal advice. Whether
@@ -75,6 +99,9 @@ export default function TermsPage() {
       <ul>
         <li>You must be at least 18 years old and able to form a binding contract.</li>
         <li>Senders may use the free tier with an email address; stored-document features require an account. You are responsible for activity under your account and for keeping your credentials secure.</li>
+        <li>You may create an account with an email address and password, with Google sign-in, or - where your organization’s identity provider has been configured by the operator - with single sign-on via OpenID Connect. Where single sign-on is enforced for an email domain, password and Google sign-in for that domain are refused and those accounts must sign in through the configured provider.</li>
+        <li>Two-step authentication (an authenticator app plus recovery codes) is available on accounts. If you enable it, you are responsible for keeping your authenticator and recovery codes safe; losing both can lock you out of the account.</li>
+        <li>Account holders may create API keys (up to 10 active keys per account) for the public API and the MCP server. An API key acts with your account’s authority, subject to your plan’s limits. You are responsible for keeping keys secret, for all activity under your keys, and for revoking a key promptly if it is exposed. The raw key is shown once, at creation; we store only a hash of it.</li>
         <li>Signers do not need an account. If you send a document, you represent that you have the right to share the document and the signer’s contact details with us for the purpose of the signing, and that the signer has consented to sign electronically and, where the document requests it, to provide a witness photo.</li>
       </ul>
 
@@ -83,7 +110,9 @@ export default function TermsPage() {
       <ul>
         <li>forge, impersonate, or obtain a signature without the signer’s knowledge and consent;</li>
         <li>send documents you have no right to send, or content that is unlawful, fraudulent, or infringing;</li>
-        <li>probe, disrupt, or circumvent the service’s security, rate limits, or tier limits;</li>
+        <li>probe, disrupt, or circumvent the service’s security, rate limits, or tier limits, whether through the website, the public API, the MCP server, or an embedded ceremony;</li>
+        <li>share account credentials or API keys, use another account’s keys, or embed a signing session that is not yours to present;</li>
+        <li>configure webhook endpoints you do not control, or use webhooks, the API, or the MCP server to harvest data about other users or documents;</li>
         <li>upload malware or attempt to gain unauthorized access to other accounts or documents.</li>
       </ul>
       <p>
@@ -103,6 +132,14 @@ export default function TermsPage() {
           deleted), and an attribution mark on signed PDFs.
         </li>
         <li>
+          <strong>Deadlines and reminders:</strong> a sender may set a
+          signing deadline for a document, up to the end of its pending
+          window; when the deadline passes, the document is no longer
+          signable. Unless the sender turns them off for that document,
+          signers who have not signed receive automatic reminder emails
+          7 days, 3 days, and 1 day before the deadline.
+        </li>
+        <li>
           <strong>Drafts:</strong> a document you start but do not send
           is a draft. Drafts are limited to 3 on the free tier and 10
           on Premium, and a draft is deleted 30 days after it is
@@ -113,18 +150,29 @@ export default function TermsPage() {
         <li>
           <strong>Premium:</strong> $5/month or $50/year, billed through
           Stripe. Premium adds document storage (5 GB), up to 20 signers
-          per document with sequential signing, the option to require a
+          per document with sequential signing (signers sign in order,
+          with the sender last) or parallel signing, the option to require a
           witness photo, status tracking and expiry alerts, a higher
           draft limit (10 drafts instead of 3 on the free tier), custom
           branding, and removes the attribution mark. Prices may change
           with at least 30 days’ notice to account holders.
         </li>
         <li>
+          <strong>Developer features:</strong> the public API, signed
+          webhooks, embedded signing, and the MCP server are available
+          to account holders. Documents created or sent through them
+          count against the limits of your plan, and the signer, storage,
+          and draft limits of your plan apply however a document is
+          created. Webhook deliveries go to endpoints you configure;
+          you are responsible for those endpoints and for verifying
+          delivery signatures before acting on an event.
+        </li>
+        <li>
           <strong>Renewal and management:</strong> subscriptions renew
-          automatically until cancelled. You can manage, pause, or cancel
-          your subscription at any time from your dashboard (Stripe
-          billing portal). Pausing turns premium features off while
-          keeping your documents.
+          automatically until cancelled. You can manage or cancel your
+          subscription at any time through the Stripe billing portal,
+          and pause it from your dashboard. Pausing turns premium
+          features off while keeping your documents.
         </li>
         <li>
           <strong>Failed payments:</strong> if a payment fails, premium
@@ -147,8 +195,20 @@ export default function TermsPage() {
         grant us a limited license to host, process, copy, and transmit
         Your Content solely to operate the service - for example, to
         assemble signed PDFs, deliver copies to you and your signers,
-        and maintain the audit record. We claim no ownership of Your
+        maintain the audit record, present an embedded signing ceremony
+        where you direct, and send webhook event notifications to
+        endpoints you configure. We claim no ownership of Your
         Content and do not use it for advertising or for training models.
+      </p>
+      <p>
+        The signed PDF includes a certificate record of the signing,
+        which may include each signer’s name, email address, signature,
+        witness photo where one was provided, and signing timestamps.
+        Anyone a signed PDF is shared with can see that record, and
+        anyone holding a document’s tracking link can see the document’s
+        status and signer details as described in the Privacy Policy.
+        You are responsible for who you share documents, signed PDFs,
+        and tracking links with.
       </p>
 
       <h2 id="section-6">6. Disclaimers</h2>
@@ -159,14 +219,20 @@ export default function TermsPage() {
         PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT, TO THE MAXIMUM
         EXTENT PERMITTED BY LAW. We do not warrant that any signature
         obtained through the service will be held valid or enforceable,
-        that the service will be uninterrupted or error-free, or that
-        stored documents will be available for any particular period
-        beyond the retention described in these Terms and the Privacy
-        Policy. You are responsible for keeping your own copies of your
-        documents.
+        that the service will be uninterrupted or error-free, that
+        webhook deliveries will arrive, that an embedded ceremony will
+        work inside any particular host page, that a third-party
+        identity provider will be available, or that stored documents
+        will be available for any particular period beyond the retention
+        described in these Terms and the Privacy Policy. You are
+        responsible for keeping your own copies of your documents.
       </p>
 
       <h2 id="section-7">7. Limitation of liability and release</h2>
+      <p>
+        SignSeen is free, open-source software, and the hosted service
+        is provided on the following liability terms.
+      </p>
       <p>
         TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT
         WILL ODIT, ITS OWNERS, OFFICERS, EMPLOYEES, CONTRACTORS, OR
@@ -181,9 +247,12 @@ export default function TermsPage() {
       <p>
         TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, OUR TOTAL
         AGGREGATE LIABILITY FOR ALL CLAIMS ARISING OUT OF OR RELATING TO
-        THE SERVICE WILL NOT EXCEED THE GREATER OF (A) THE AMOUNTS YOU
-        PAID US FOR THE SERVICE IN THE TWELVE MONTHS BEFORE THE CLAIM OR
-        (B) USD $50.
+        THE SERVICE WILL NOT EXCEED THE TOTAL AMOUNTS YOU HAVE PAID US
+        FOR THE SERVICE. IF YOU HAVE PAID NOTHING FOR THE SERVICE, OUR
+        TOTAL AGGREGATE LIABILITY IS ZERO. THIS LIMIT IS ABSOLUTE: IT
+        APPLIES TO ALL CLAIMS AND ALL THEORIES OF LIABILITY, AND NO
+        CARVE-OUT, EXCEPTION, OR OTHER PROVISION OF THESE TERMS RAISES
+        EXPOSURE ABOVE THE AMOUNTS YOU HAVE PAID FOR THE SERVICE.
       </p>
       <p>
         BY USING THE SERVICE, YOU RELEASE ODIT AND THE PERSONS LISTED
@@ -201,17 +270,22 @@ export default function TermsPage() {
         You agree to indemnify and hold harmless ODIT and the persons
         listed in Section 7 from claims, damages, and expenses (including
         reasonable attorneys’ fees) arising from Your Content, your use
-        of the service, your documents or transactions, or your violation
-        of these Terms or of any law or third-party right.
+        of the service, your documents or transactions, your webhook
+        endpoints and embedded ceremonies, or your violation of these
+        Terms or of any law or third-party right.
       </p>
 
       <h2 id="section-9">9. Termination</h2>
       <p>
         You may stop using the service and close your account at any
-        time. We may suspend or terminate access as described in Section
-        3. Sections 5–8 and 10 survive termination. After an account
-        closes, stored documents are removed under the retention schedule
-        in the Privacy Policy.
+        time. Closing an account cancels any recorded subscription
+        first, then deletes the account together with the documents and
+        files it owns, its API keys, webhook endpoints, and sign-in
+        links, as described in the Privacy Policy. Documents owned by
+        other accounts - including documents you only signed - are not
+        deleted when your account closes. We may suspend or terminate
+        access as described in Section 3. Sections 5-8 and 10 survive
+        termination.
       </p>
 
       <h2 id="section-10">10. General</h2>
