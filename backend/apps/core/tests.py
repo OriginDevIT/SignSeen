@@ -98,3 +98,20 @@ def test_cors_preflight_allows_the_draft_token_header():
     )
     allowed = response.headers.get("Access-Control-Allow-Headers", "")
     assert "x-draft-token" in allowed.lower()
+
+
+@pytest.mark.django_db
+def test_health_check_answers_for_internal_probe_host():
+    """Platform health checks arrive with an internal IP as Host.
+    The probe answers without host validation so production can
+    run a restricted ALLOWED_HOSTS; every other path still 400s."""
+    from django.test import override_settings
+
+    client = APIClient()
+    with override_settings(ALLOWED_HOSTS=["example.com"]):
+        probe = client.get("/api/health/", HTTP_HOST="10.0.0.5")
+        assert probe.status_code == 200
+        assert probe.json() == {"status": "ok", "service": "signseen-api"}
+        assert probe.headers.get("X-Frame-Options") == "DENY"
+        other = client.get("/api/auth/webhooks/", HTTP_HOST="10.0.0.5")
+        assert other.status_code == 400

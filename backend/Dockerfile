@@ -24,4 +24,8 @@ COPY . .
 
 EXPOSE 8000
 # Migrate on startup so a fresh `docker compose up` just works.
-CMD ["sh", "-c", "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"]
+# The image default is the production server: the development
+# stacks (base compose, staging overlay) override this command
+# with runserver explicitly, so a plain `docker run` of the image
+# never serves traffic from the development server.
+CMD ["sh", "-c", "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 180"]

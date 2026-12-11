@@ -8,8 +8,9 @@
 
 services:
   api:
-    # Keep the migrate-on-startup command from the Dockerfile (the base
-    # file's `command:` override would skip migrations).
+    # Staging runs the development server by design, so it forces
+    # runserver explicitly (the image default is gunicorn) and
+    # keeps migrate-on-startup.
     command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in .env.staging}

@@ -157,11 +157,13 @@ Variables listed in the spec with a blank value mean the app
 default applies. Variables the spec omits also mean the app
 default applies - they are omitted on purpose, not forgotten:
 
-- `DJANGO_ALLOWED_HOSTS` is omitted: App Platform health checks
-  arrive at the container's internal IP, so a restricted list
-  answers the check with 400 and the deploy is marked failed.
-  Leaving it unset keeps Django's default (`*`); the platform
-  edge only routes the app's own domains to the service.
+- `DJANGO_ALLOWED_HOSTS` is set by the spec:
+  `.ondigitalocean.app` on the API service, `localhost` on the
+  jobs (which serve no HTTP). The app refuses to start with the
+  wildcard host list when `DEBUG` is off; health checks need no
+  entry, because `/api/health/` answers without host validation
+  even though the checks arrive at the container's internal IP.
+  Add a custom domain to the API value when one is attached.
 - `EMAIL_BACKEND`, `EMAIL_PORT`, `EMAIL_USE_TLS` are omitted:
   the app defaults (console backend, port 587, TLS on) are the
   desired values. Set `EMAIL_BACKEND` to the SMTP backend in the
@@ -310,9 +312,9 @@ you are not billed while a job is idle between runs.
   origin must be typed in by hand after the app exists.
 - **Webhook retries run every 15 minutes, not every minute.**
   See section 6.
-- **No `DJANGO_ALLOWED_HOSTS` in the spec.** See section 4:
-  health checks arrive at the container's internal IP, so a
-  restricted list would answer the check with 400.
+- **`DJANGO_ALLOWED_HOSTS` is the App Platform suffix.** See
+  section 4: add a custom domain to the API value when one is
+  attached.
 - **One region.** The app runs in one region (`nyc` in the
   spec); change `region` in the spec before creating the app if
   you want another.

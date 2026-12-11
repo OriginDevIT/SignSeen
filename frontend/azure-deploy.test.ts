@@ -116,11 +116,15 @@ describe("Azure deploy (#273)", () => {
     expect(container.env).toBe(
       "[concat(variables('apiPlainEnv'), variables('secretEnv'))]",
     );
-    // Health checks arrive with the app hostname and the default
-    // allowed-hosts list is `*`: the template must not set
-    // DJANGO_ALLOWED_HOSTS as an env var at all (the guide
-    // explains the omission).
-    expect(templateText()).not.toContain("DJANGO_ALLOWED_HOSTS");
+    // Explicit host list (the app refuses the wildcard when DEBUG
+    // is off): the Container Apps suffix on the API, localhost on
+    // the jobs. The startup probe needs no entry - /api/health/
+    // answers without host validation.
+    expect(env).toContain("DJANGO_ALLOWED_HOSTS");
+    expect(env).toContain(".azurecontainerapps.io");
+    expect(JSON.stringify(template().variables.jobPlainEnv)).toContain(
+      "localhost",
+    );
     // The image is pulled from the registry with the runtime
     // identity, and the app scales to zero. The identity is the
     // shared identityId variable, which names signseen-runtime.

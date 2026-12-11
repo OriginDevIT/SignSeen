@@ -65,11 +65,12 @@ describe("GCP deploy (#272)", () => {
     expect(file).toContain("secret_key_ref");
     expect(file).toContain("signseen-database-url");
     expect(file).toContain("signseen-django-secret-key");
-    // Health checks arrive with the service hostname and the
-    // default allowed-hosts list is `*`: the template must not
-    // set DJANGO_ALLOWED_HOSTS as an env var at all (the comment
-    // above the locals block explains the omission).
-    expect(file).not.toMatch(/DJANGO_ALLOWED_HOSTS\s+=/);
+    // Explicit host list (the app refuses the wildcard when DEBUG
+    // is off): the Cloud Run suffix on the API, localhost on the
+    // jobs. The startup probe needs no entry - /api/health/
+    // answers without host validation.
+    expect(file).toMatch(/DJANGO_ALLOWED_HOSTS\s+= ".run.app"/);
+    expect(file).toMatch(/DJANGO_ALLOWED_HOSTS\s+= "localhost"/);
     // Both services are public: browsers call the API directly
     // on its own origin.
     expect(file).toContain('member   = "allUsers"');

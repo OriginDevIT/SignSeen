@@ -266,9 +266,13 @@ Variables listed with a blank default mean the app default
 applies. Variables the template omits also mean the app default
 applies - they are omitted on purpose, not forgotten:
 
-- `DJANGO_ALLOWED_HOSTS` is omitted: the default is `*` (see
-  `backend/config/settings.py`), and a restricted list would
-  answer the Container Apps startup probe with 400.
+- `DJANGO_ALLOWED_HOSTS` is set by the template:
+  `.azurecontainerapps.io` on the API app, `localhost` on the
+  jobs (which serve no HTTP). The app refuses to start with the
+  wildcard host list when `DEBUG` is off; the startup probe needs
+  no entry, because `/api/health/` answers without host
+  validation. Add a custom domain to the API value when one is
+  bound.
 - `TWO_STEP_ENCRYPTION_KEY` and `WEBHOOK_ENCRYPTION_KEY` are
   omitted: when unset, both are derived from
   `DJANGO_SECRET_KEY`, so the API app and the jobs decrypt
@@ -447,9 +451,9 @@ its runs are short and frequent rather than one long run.
   Email is a separate service, not provisioned here); the cache
   needs a Redis endpoint, or the app runs on the per-process
   cache fallback.
-- **No `DJANGO_ALLOWED_HOSTS` in the template.** See section 4:
-  the default is `*`, and a restricted list would answer the
-  startup probe with 400.
+- **`DJANGO_ALLOWED_HOSTS` is the Container Apps suffix.** See
+  section 4: add a custom domain to the API value when one is
+  bound.
 - **One region.** The template deploys in the resource group's
   region - but the app runs in that one region; change regions by
   deploying a second stack, not by editing this one.
