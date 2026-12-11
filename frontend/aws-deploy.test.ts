@@ -141,7 +141,7 @@ describe("AWS deploy (#271)", () => {
     expect(file).toContain("TaskDefinitionArn: !Ref ApiTaskDefinition");
   });
 
-  it("the template flips secure cookies and HSTS on only with a certificate", () => {
+  it("the template flips secure cookies, HSTS, and the HTTPS redirect on only with a certificate", () => {
     const file = template();
     expect(file).toContain("CertificateArn");
     expect(file).toContain("UseHttps");
@@ -151,6 +151,9 @@ describe("AWS deploy (#271)", () => {
     expect(file).toContain('Value: !If [UseHttps, "1", "0"]');
     expect(file).toContain("DJANGO_HSTS_SECONDS");
     expect(file).toContain('Value: !If [UseHttps, "31536000", "0"]');
+    // The app redirects to HTTPS by default when DEBUG is off;
+    // a plain-HTTP stack must turn that off too.
+    expect(file).toContain("DJANGO_SECURE_SSL_REDIRECT");
     // With a certificate, HTTP redirects to HTTPS.
     expect(file).toContain("Type: redirect");
     expect(file).toContain("StatusCode: HTTP_301");

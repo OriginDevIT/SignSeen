@@ -119,6 +119,16 @@ the API trusting its `X-Forwarded-Proto`. With `DJANGO_DEBUG=0` the
 app also refuses to start on a missing, placeholder, or short
 secret key, or on a wildcard host list - a deployment that forgets
 either fails loudly instead of serving with development defaults.
+With `DEBUG` off the app also defaults to redirecting HTTP to
+HTTPS and sending HSTS for a year (subdomains included, preload
+off - preload is hard to undo and needs a separate submission).
+The production overlay sits behind Caddy and trusts its
+`X-Forwarded-Proto`, so the redirect does not loop. An http-only
+self-host (no TLS anywhere) opts out deliberately:
+`DJANGO_SECURE_SSL_REDIRECT=0`, `DJANGO_HSTS_SECONDS=0`, and
+`DJANGO_SECURE_COOKIES=0` in the API environment. Behind any other
+TLS-terminating proxy, set `DJANGO_BEHIND_TLS_PROXY=1` - without
+it every request looks like plain HTTP and the redirect loops.
 
 Built into the app:
 

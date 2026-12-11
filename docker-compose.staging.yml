@@ -16,6 +16,9 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in .env.staging}
       DJANGO_DEBUG: "0"
       DJANGO_ALLOWED_HOSTS: ${STAGING_DOMAIN:?set STAGING_DOMAIN in .env.staging}
+      # Caddy terminates TLS in front of the API: trust its
+      # forwarded proto, or the production HTTPS redirect loops.
+      DJANGO_BEHIND_TLS_PROXY: "1"
       DATABASE_URL: postgres://signseen:signseen@db:5432/signseen
       FRONTEND_URL: https://${STAGING_DOMAIN}
       # Billing (issue #36 follow-up): without these passthroughs the
