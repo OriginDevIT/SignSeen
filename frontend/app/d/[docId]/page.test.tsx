@@ -408,3 +408,28 @@ describe("TrackDocumentPage deadline and reminders (#266)", () => {
     );
   });
 });
+
+describe("TrackDocumentPage trimmed anonymous payload (#318)", () => {
+  it("renders progress without sender or signer identity", async () => {
+    mockedGetDocument.mockResolvedValue({
+      id: "doc-1",
+      title: "Test document",
+      status: "signed",
+      signing_deadline: "2026-12-20T23:59:59Z",
+      sessions: [
+        { order: 0, status: "signed", signed_at: "2026-11-21T14:00:00Z" },
+      ],
+      created_at: "2026-11-21T13:00:00Z",
+      updated_at: "2026-11-21T13:00:00Z",
+    } as DocumentInfo);
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByText("Test document")).toBeTruthy()
+    );
+    expect(screen.queryByText("Sent by")).toBeNull();
+    expect(document.body.textContent).toContain("1. Signer");
+    expect(document.body.textContent).not.toContain("@example.com");
+    expect(screen.queryByRole("link", { name: "Download signed PDF" })).toBeNull();
+  });
+});

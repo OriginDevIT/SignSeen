@@ -153,7 +153,7 @@ export default function SendPage() {
         }
         setDraft(doc);
         setTitle(doc.title);
-        setSenderEmail(doc.sender_email);
+        setSenderEmail(doc.sender_email ?? "");
         const list = doc.signer_list ?? [];
         setSigners(list.length > 0 ? list : [{ name: "", email: "" }]);
         // The sender-as-signer shows as the last list entry matching

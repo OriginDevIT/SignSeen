@@ -623,13 +623,17 @@ def document_detail(request, doc_id):
     """Document detail: public tracking view (GET), draft edits
     (PATCH), draft discard (DELETE).
 
-    GET is the public tracking view: anonymous and stale-token
-    requesters get the public fields only. An authenticated owner
-    additionally gets the document's signing_url (the active session's
-    link, or None) so the tracking page can offer the same
-    copy-link/QR actions as the dashboard; for everyone else the
-    field is omitted entirely. The draft token is exposed only to
-    the owner or a caller presenting it.
+    GET is the public tracking view, trimmed by caller (#318). The
+    full payload - sender and signer email addresses, signer list,
+    source URL, file links - goes only to the sender: the
+    authenticated owner or the draft-token holder. A signer
+    presenting a session token for the document, or an account that
+    signed it, gets the tracking fields plus signed file links.
+    Everyone else (anonymous, stale token, another account) gets
+    only what the tracking page renders: title, status, deadline,
+    creation time, and per-signer progress without names or email
+    addresses. The signing_url stays owner-only, and the draft
+    token is exposed only to a caller presenting it on a draft.
 
     PATCH is draft-only (#89) and restricted to the sender: the
     authenticated owner, or anyone holding the draft token. DELETE
@@ -644,16 +648,44 @@ def document_detail(request, doc_id):
         and _draft_token(request) == doc.draft_token
     )
     if request.method == "GET":
-        data = DocumentSerializer(
-            doc,
-            context={
-                "request": request,
-                "show_draft_token": show_token,
-                "file_access": _has_document_file_access(request, doc),
-            },
-        ).data
-        if not _is_owner(request, doc):
-            data.pop("signing_url", None)
+        is_sender = _is_owner(request, doc) or _holds_draft_token(request, doc)
+        if is_sender:
+            data = DocumentSerializer(
+                doc,
+                context={
+                    "request": request,
+                    "show_draft_token": show_token,
+                    "file_access": True,
+                },
+            ).data
+            if not _is_owner(request, doc):
+                data.pop("signing_url", None)
+            return Response(data)
+        # Trimmed tracking payload (#318), built field by field so
+        # a future serializer field cannot leak by default. File
+        # links ride along only for callers with file access (a
+        # signer session token, or an account that signed it).
+        data = {
+            "id": str(doc.id),
+            "title": doc.title,
+            "status": doc.status,
+            "signing_deadline": doc.signing_deadline,
+            "created_at": doc.created_at,
+            "sessions": [
+                {
+                    "order": session.order,
+                    "status": session.status,
+                    "signed_at": session.signed_at,
+                }
+                for session in doc.sessions.all()
+            ],
+        }
+        if _has_document_file_access(request, doc):
+            files = DocumentSerializer(
+                doc, context={"file_access": True}
+            ).data
+            data["original_file"] = files["original_file"]
+            data["signed_file"] = files["signed_file"]
         return Response(data)
 
     if request.method == "DELETE":
