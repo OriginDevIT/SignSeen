@@ -29,7 +29,7 @@ sender, and no admin interface: `django.contrib.admin` is not in
 | Two-step authentication (TOTP, optional) | After the first factor checks out, sign-in returns a short-lived, single-use challenge token (cached, 600 seconds, max 5 attempts); the second call presents the TOTP code or a recovery code. Required at every sign-in, including Google sign-in, once enabled. Ten single-use recovery codes; disabling two-step deletes all codes. | `backend/apps/accounts/two_step.py`; `backend/apps/accounts/views.py` (`login_two_step`, two-step setup/confirm/disable); `docs/two-step-authentication.md`. |
 | Google sign-in (optional) | Google ID token verified against the configured client ID; only verified emails are accepted, and the email is the account key (a Google sign-in for an existing password account links to it). With no client ID configured the endpoint answers 503. New Google accounts get an unusable password. | `backend/apps/accounts/google_auth.py`; `backend/apps/accounts/views.py` (`google_login`); `backend/config/settings.py` (`GOOGLE_OAUTH_CLIENT_ID`). |
 | Single sign-on via OIDC (optional) | Authorisation code flow with PKCE; RS256 ID token verified against the provider's JWKS. The email is the account key (an SSO sign-in for an existing password account links to it); the (provider, subject) pair is stored so a later sign-in resolves to the same account. A provider configured with enforcement refuses password and Google sign-in for its domain. New SSO accounts get an unusable password. SAML is not supported. | `backend/apps/accounts/sso.py`; `backend/apps/accounts/sso_views.py`; `backend/apps/accounts/models.py` (`SsoProvider`, `SsoIdentity`); `docs/single-sign-on.md`. |
-| Password reset | Django default token generator. The reset email states the link is valid 24 hours, but no `PASSWORD_RESET_TIMEOUT` is set, so Django's default 3-day timeout applies (see `05-retention-deletion.md` and `09-gaps.md`, G15; fix in review, pending merge). Same error for unknown email vs. wrong password at login (no account enumeration). | `backend/apps/accounts/views.py` (`password_reset`, `password_reset_confirm`, `login`). |
+| Password reset | Django default token generator with `PASSWORD_RESET_TIMEOUT` pinned to 86400 seconds, matching the 24 hours the reset email states (see `05-retention-deletion.md` and `09-gaps.md`, G15, closed). Same error for unknown email vs. wrong password at login (no account enumeration). | `backend/apps/accounts/views.py` (`password_reset`, `password_reset_confirm`, `login`). |
 | Signing-session token | 64-character URL-safe random token per signer session; possession is the credential. Sessions refuse signatures past expiry (HTTP 410) and before earlier signers have signed in sequential mode. | `backend/apps/signing/models.py` (`generate_token`, `is_usable`). |
 | Draft token | Random token per draft; authorizes draft edits, field placement, send, and discard without an account. Returned once at creation, never in list payloads; kept in the browser's `sessionStorage`. | `backend/apps/signing/models.py`; `frontend/lib/api.ts`. |
 | API keys | `ss_`-prefixed, SHA-256 hash stored, max 10 active per account, revocation is a timestamp (revoked keys stay listed), rotation mints a fresh key. Presented as `Authorization: Bearer <redacted>` or `X-Api-Key`. An unknown, revoked, or wrong key answers the same generic 401. | `backend/apps/accounts/models.py`, `ApiKey`; `backend/apps/publicapi/authentication.py`. |
@@ -68,17 +68,18 @@ premium features). Source: `backend/config/settings.py`
 
 ## Limitations and gaps
 
-- **Media files are served directly by Caddy with no
-  authorization check.** In the compose deployments `Caddyfile`
-  serves `/media/*` from `/srv/media` to anyone who requests the
-  path. File paths embed UUIDs (document and session ids), so
-  protection rests on path unpredictability, not on an access
-  check. Fix in review, pending merge. See `09-gaps.md`, G10.
-- **No login or account-change audit trail.** Sign-ins, password
-  changes, API-key creation/revocation/rotation, and two-step
-  changes are not written to any audit log (see `09-gaps.md`,
-  G5). The hash-chained audit trail covers the signing ceremony
-  only (see `04-audit-logging.md`).
+- **Stored files require authorization.** There is no public
+  media route: original and sealed PDFs, witness photos, and
+  signature images are served by the API only to the document
+  owner, the draft-token holder, a signer session for the
+  document, or through a short-lived signed download link. The
+  only public stored file is a brand logo. See `09-gaps.md`,
+  G10 (closed).
+- **Login and account-change events are security-logged, not
+  audit-chained.** They are written as structured security
+  events, but that log has no hash chain, retention, or alerting
+  (see `09-gaps.md`, G5). The hash-chained audit trail covers
+  the signing ceremony only (see `04-audit-logging.md`).
 - **Sender tokens live in `localStorage`.** Any script running in
   the web app's origin can read the sender token
   (`frontend/lib/api.ts`). There is no httpOnly-cookie session
@@ -86,20 +87,17 @@ premium features). Source: `backend/config/settings.py`
 - **No account lockout or alerting on repeated login failures**
   beyond the 15-minute throttle; no notification is sent to the
   account holder about failed sign-ins.
-- **Signup claims anonymous documents without email-ownership
-  verification.** Registering an email address attaches that
-  address's owner-less documents to the new account, so the first
-  person to register an address claims its anonymous sends. Fix
-  in review, pending merge. See `09-gaps.md`, G16.
-- **Webhook delivery has no SSRF guard.** Endpoint URLs are
-  checked for scheme and credentials only; delivery posts to
-  private, loopback, or metadata addresses if an account holder
-  registers one. Fix in review, pending merge. See
-  `09-gaps.md`, G17.
-- **The SSO callback carries the session token in the redirect
-  URL query string** (or the two-step challenge token), exposing
-  it to browser history and full-URL logs. Fix in review,
-  pending merge. See `09-gaps.md`, G18.
+- **Document claiming requires a verified email address.** An
+  unverified account claims nothing; owner-less documents attach
+  only once the address is verified. See `09-gaps.md`, G16
+  (closed).
+- **Webhook delivery is SSRF-guarded.** Endpoint URLs must
+  resolve only to public addresses at registration and at
+  delivery, and redirects are refused. See `09-gaps.md`, G17
+  (closed).
+- **The SSO callback carries tokens in the URL fragment**, not
+  the query string, keeping them out of server and proxy logs.
+  See `09-gaps.md`, G18 (closed).
 - **Passkeys are not implemented.** The session model reserves a
   `webauthn_credential_id` field for future passkey-bound sessions;
   it is unused in v1 (**Planned**, see `09-gaps.md`, G11).

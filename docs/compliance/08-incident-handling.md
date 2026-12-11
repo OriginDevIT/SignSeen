@@ -1,10 +1,10 @@
 # 8. Incident handling
 
-**Status: Planned / Gap.** There is no documented incident
-response plan, no security-contact channel, and no breach
-notification procedure in this repository. This section states
-what exists today, so a reviewer can see the gap plainly instead
-of reading a plan that does not exist.
+**Status: Planned / Gap.** A security-contact channel exists
+(`SECURITY.md`), but there is no documented incident response
+plan and no breach notification procedure in this repository.
+This section states what exists today, so a reviewer can see the
+gap plainly instead of reading a plan that does not exist.
 
 ## What exists today - Current
 
@@ -25,17 +25,18 @@ of reading a plan that does not exist.
   what the steps are, or what the timeframes are. No severity
   classification, no containment or eradication steps, no
   post-incident review.
-- **No security-contact channel on `main` yet.** A `SECURITY.md`
-  naming a disclosure contact, supported versions, and reporting
-  scope is in review, pending merge. Until it lands there is no
-  published address or procedure for reporting a vulnerability.
+- **Security-contact channel exists.** `SECURITY.md` names a
+  disclosure contact, supported versions, and reporting scope.
+  It is a reporting channel only; it is not an incident response
+  plan.
 - **No breach notification procedure.** Nothing in the code or
   docs describes how affected senders or signers are notified, or
   within what timeframe, if personal data is exposed.
-- **No security monitoring or alerting.** There is no structured
-  application logging (`LOGGING` is not set in
-  `backend/config/settings.py`), no login-failure alerting to the
-  account holder, and no alerting on audit-chain verification
+- **No security monitoring or alerting.** Structured security
+  events are logged, but `LOGGING` is not set in
+  `backend/config/settings.py` to route or retain them, there is
+  no login-failure alerting to the account holder, and no
+  alerting on audit-chain verification
   failures. Detection depends on someone running the verify
   endpoints or noticing an operational symptom.
 - **No backup-integrity or restore testing schedule.** Backups
@@ -46,9 +47,9 @@ of reading a plan that does not exist.
 
 ## Planned
 
-The security-contact channel is in review, pending merge (see
-above). A written incident response plan and a breach
-notification procedure remain **Planned**, not current, and the
+The security-contact channel is in place (see above). A written
+incident response plan and a breach notification procedure remain
+**Planned**, not current, and the
 disclosure channel alone does not close G1. Until they exist, the
 honest statement for a security review is: detection is limited
 to the tamper-evident audit trail and the revocation controls
