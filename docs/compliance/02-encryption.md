@@ -12,7 +12,7 @@ deployment-dependent or as a gap.
 | Secure cookies outside debug mode | `SESSION_COOKIE_SECURE` and `CSRF_COOKIE_SECURE` default on when `DEBUG` is off (`backend/config/settings.py`). |
 | Correct scheme behind the TLS proxy | `DJANGO_BEHIND_TLS_PROXY=1` sets `SECURE_PROXY_SSL_HEADER` so Django trusts `X-Forwarded-Proto` from Caddy (`backend/config/settings.py`, production overlay). |
 | SMTP uses TLS by default | `EMAIL_USE_TLS` defaults to `1` (`backend/config/settings.py`). |
-| Webhook deliveries go to HTTPS only | Endpoint URLs must be `https`, except `http` to a loopback host for local development; URLs carrying credentials are rejected (`docs/webhooks.md`). |
+| Webhook deliveries go to HTTPS only | Endpoint URLs must be `https`, except `http` to a loopback host for local development; URLs carrying credentials are rejected (`docs/webhooks.md`). Scheme checks are not an SSRF guard: delivery to private or metadata addresses is gap G17 in `09-gaps.md` (fix in review, pending merge). |
 | Stripe and Google traffic is TLS | Stripe API calls go through the `stripe` library and Google ID-token verification through `google-auth`, both over HTTPS (`backend/apps/billing/views.py`, `backend/apps/accounts/google_auth.py`). |
 | Framing denied | `X-Frame-Options: DENY` (`backend/config/settings.py`). |
 
