@@ -1352,6 +1352,14 @@ def test_signer_archive_shows_documents_they_signed():
         format="json",
     ).json()["token"]
     client.credentials(HTTP_AUTHORIZATION=f"Token {auth}")
+    # The archive is keyed by email alone, so it waits for email
+    # verification (#351): signup alone archives nothing.
+    body = client.get("/api/documents/mine/").json()
+    assert body["signed_documents"] == []
+    assert body["documents"] == []
+    account = Account.objects.get(email="sig@example.com")
+    account.email_verified = True
+    account.save(update_fields=["email_verified"])
     body = client.get("/api/documents/mine/").json()
     assert [d["id"] for d in body["signed_documents"]] == [doc_id]
     assert body["documents"] == []
@@ -1476,7 +1484,9 @@ def test_signer_email_at_completion_sends_copy_and_links_archive():
     assert session.events.filter(event_type="signer.email_provided").exists()
     assert verify_chain(session) is True
 
-    # An account created with that email now archives the document.
+    # An account created with that email archives the document once
+    # the address is verified (#351); before that the archive is
+    # empty, since signup alone does not prove control of it.
     account_client = APIClient()
     auth = account_client.post(
         "/api/auth/signup/",
@@ -1484,6 +1494,11 @@ def test_signer_email_at_completion_sends_copy_and_links_archive():
         format="json",
     ).json()["token"]
     account_client.credentials(HTTP_AUTHORIZATION=f"Token {auth}")
+    body = account_client.get("/api/documents/mine/").json()
+    assert body["signed_documents"] == []
+    account = Account.objects.get(email="jane-copy@example.com")
+    account.email_verified = True
+    account.save(update_fields=["email_verified"])
     body = account_client.get("/api/documents/mine/").json()
     assert [d["id"] for d in body["signed_documents"]] == [doc_id]
 

@@ -86,11 +86,58 @@ def test_owner_draft_and_signer_downloads_succeed(tmp_path):
 def test_signed_archive_account_downloads_but_stranger_does_not(tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         _, owner = _account("owner@example.com")
-        signer_client, _ = _account("signer@example.com")
+        signer_client, signer = _account("signer@example.com")
+        signer.email_verified = True
+        signer.save(update_fields=["email_verified"])
         doc = _document(owner=owner)
         _session(doc, email="signer@example.com")
         url = f"/api/documents/{doc.id}/files/signed/"
         assert signer_client.get(url).status_code == 200
+
+
+@pytest.mark.django_db
+def test_unverified_signer_email_match_gets_no_archive_or_file_access(tmp_path):
+    # Signer-email matching is keyed by address alone, so archive
+    # and file access require a verified email (#351). Registering
+    # an address someone else signed under exposes nothing until
+    # control of the address is proven.
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        owner_client, owner = _account("owner@example.com")
+        signer_client, signer = _account("signer@example.com")
+        assert signer.email_verified is False
+        doc = _document(owner=owner)
+        _session(doc, email="signer@example.com")
+
+        # Empty signed archive, no file fields (and so no download
+        # token) in the detail payload, and downloads denied.
+        body = signer_client.get("/api/documents/mine/").json()
+        assert body["signed_documents"] == []
+        detail = signer_client.get(f"/api/documents/{doc.id}/").json()
+        assert "original_file" not in detail
+        assert "signed_file" not in detail
+        for kind in ("original", "signed"):
+            url = f"/api/documents/{doc.id}/files/{kind}/"
+            assert signer_client.get(url).status_code == 403
+
+        # Owner access does not depend on verification.
+        assert (
+            owner_client.get(f"/api/documents/{doc.id}/files/signed/").status_code
+            == 200
+        )
+
+        # Once verified, the archive and file access open up.
+        signer.email_verified = True
+        signer.save(update_fields=["email_verified"])
+        body = signer_client.get("/api/documents/mine/").json()
+        assert [d["id"] for d in body["signed_documents"]] == [str(doc.id)]
+        assert body["signed_documents"][0]["signed_file"] is not None
+        detail = signer_client.get(f"/api/documents/{doc.id}/").json()
+        assert detail["signed_file"].startswith(
+            f"/api/documents/{doc.id}/files/signed/?download_token="
+        )
+        response = signer_client.get(f"/api/documents/{doc.id}/files/signed/")
+        assert response.status_code == 200
+        assert _body(response) == PDF_BYTES
 
 
 @pytest.mark.django_db

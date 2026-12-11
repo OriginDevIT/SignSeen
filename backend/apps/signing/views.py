@@ -222,8 +222,9 @@ def _session_for_token(request, doc):
 def _has_document_file_access(request, doc) -> bool:
     """File-download authorization (#308): the owner, the
     draft-token holder, a signer session token for the document, or
-    an account that signed it. A signed download token is checked
-    separately by the download endpoints, scoped per file."""
+    a verified-email account that signed it (#351). A signed
+    download token is checked separately by the download endpoints,
+    scoped per file."""
     return (
         _is_owner(request, doc)
         or _holds_draft_token(request, doc)
@@ -587,22 +588,28 @@ def my_documents(request):
     Documents the account sent (owned), plus documents the account *signed*
     as a signer - the signer enters their email at completion, and creating
     an account with that email gives them a personal archive (scope §3.10).
+    The archive is keyed by email address alone, so it requires a verified
+    email (#351): an unverified account sees an empty archive, even when
+    signer sessions match its address.
     """
     docs = (
         Document.objects.filter(owner=request.user)
         .prefetch_related("sessions")
         .order_by("-created_at")
     )
-    signed_docs = (
-        Document.objects.filter(
-            sessions__signer_email__iexact=request.user.email,
-            sessions__status=SigningSession.Status.SIGNED,
+    if request.user.email_verified:
+        signed_docs = (
+            Document.objects.filter(
+                sessions__signer_email__iexact=request.user.email,
+                sessions__status=SigningSession.Status.SIGNED,
+            )
+            .exclude(owner=request.user)
+            .prefetch_related("sessions")
+            .distinct()
+            .order_by("-created_at")
         )
-        .exclude(owner=request.user)
-        .prefetch_related("sessions")
-        .distinct()
-        .order_by("-created_at")
-    )
+    else:
+        signed_docs = Document.objects.none()
     return Response(
         {
             "tier": request.user.tier,
@@ -1862,8 +1869,9 @@ def set_signer_email(request, token):
     leave an email to receive a copy of the executed document.
 
     This is what links the signed document to a later account: the
-    dashboard archive matches on the session's signer_email, and the
-    ceremony itself never collects one. Signed sessions only - the
+    dashboard archive matches on the session's signer_email once
+    that account's email is verified (#351), and the ceremony
+    itself never collects one. Signed sessions only - the
     address is recorded in the audit trail and the copy is emailed.
     """
     session = get_object_or_404(SigningSession, token=token)

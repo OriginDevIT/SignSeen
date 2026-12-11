@@ -62,6 +62,7 @@ const FREE_ACCOUNT = {
   is_premium: false,
   alerts_enabled: false,
   billing_status: "active" as const,
+  email_verified: true,
 };
 
 function doc(overrides: Record<string, unknown>) {
@@ -108,13 +109,15 @@ function loadDashboard(
   premium = false,
   keys: ApiKeyInfo[] = [],
   hooks: WebhookEndpointInfo[] = [],
+  accountOverrides: Partial<typeof FREE_ACCOUNT> = {},
 ) {
   vi.mocked(getAuthToken).mockReturnValue("token-1");
-  vi.mocked(myAccount).mockResolvedValue(
-    premium
+  vi.mocked(myAccount).mockResolvedValue({
+    ...(premium
       ? { ...FREE_ACCOUNT, tier: "premium" as const, is_premium: true }
-      : FREE_ACCOUNT,
-  );
+      : FREE_ACCOUNT),
+    ...accountOverrides,
+  });
   vi.mocked(myDashboard).mockResolvedValue({
     tier: premium ? "premium" : "free",
     is_premium: premium,
@@ -651,5 +654,24 @@ describe("DashboardPage webhooks (#261)", () => {
     await waitFor(() =>
       expect(screen.queryByText("https://example.com/hooks/signseen")).toBeNull()
     );
+  });
+});
+
+describe("DashboardPage verify-email hint (#351)", () => {
+  it("shows the hint only for an unverified account", async () => {
+    loadDashboard([PENDING], false, [], [], { email_verified: false });
+
+    expect(
+      await screen.findByText(/Verify your email to see documents you have signed/)
+    ).toBeTruthy();
+  });
+
+  it("hides the hint for a verified account", async () => {
+    loadDashboard([PENDING]);
+
+    expect(await screen.findByText("Pending contract")).toBeTruthy();
+    expect(
+      screen.queryByText(/Verify your email to see documents you have signed/)
+    ).toBeNull();
   });
 });

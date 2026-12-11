@@ -6,8 +6,8 @@ by Django endpoints after an authorization check, and API payloads
 carry short-lived signed download links only to callers who already
 hold a credential for the document: the authenticated owner, the
 draft-token holder (the anonymous sender), a signer session token
-for the document, or an account that signed the document (the
-signed-documents archive).
+for the document, or a verified-email account that signed the
+document (the signed-documents archive).
 
 A signed download token is scoped to one file of one document (and,
 for evidence images, one session) and expires after
@@ -89,13 +89,19 @@ def brand_logo_url(account) -> str | None:
 
 def user_has_file_access(user, document) -> bool:
     """True when an authenticated account may download the
-    document's files: the owner, or an account whose email matches
-    a signed session on the document (the signed-documents
-    archive)."""
+    document's files: the owner, or a verified-email account whose
+    email matches a signed session on the document (the
+    signed-documents archive). Signer-email matching is keyed by
+    address alone, so it requires proof of control of that address
+    (#351) - an unverified account registered with someone else's
+    address gets no access to documents they signed. Owner access
+    does not depend on verification."""
     if user is None or not getattr(user, "is_authenticated", False):
         return False
     if document.owner_id is not None and document.owner_id == user.pk:
         return True
+    if not getattr(user, "email_verified", False):
+        return False
     email = (getattr(user, "email", "") or "").strip()
     if not email:
         return False
