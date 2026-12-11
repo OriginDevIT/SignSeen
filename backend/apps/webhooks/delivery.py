@@ -1,8 +1,9 @@
 """Webhook delivery: signed POST, retries with backoff, logging,
 and auto-disable (#261).
 
-The first attempt runs synchronously at emission (events.py), so a
-healthy receiver learns about an event immediately. A failure is
+The first attempt runs off-request at emission (events.py), so a
+healthy receiver learns about an event immediately without the
+emitting request waiting on it. A failure is
 recorded on the delivery row and scheduled for retry after
 RETRY_DELAYS[attempt - 1]: 1 minute, 5 minutes, 15 minutes, 1
 hour, 6 hours. After MAX_ATTEMPTS failed attempts the delivery is

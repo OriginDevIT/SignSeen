@@ -164,6 +164,13 @@ WEBHOOK_MAX_CONSECUTIVE_FAILURES = _env_int(
 )
 WEBHOOK_MAX_ATTEMPTS = _env_int("WEBHOOK_MAX_ATTEMPTS", 6)
 WEBHOOK_ENCRYPTION_KEY = os.environ.get("WEBHOOK_ENCRYPTION_KEY", "")
+# First delivery attempts run off-request in a daemon thread so a
+# slow receiver cannot stall the ceremony that emitted the event;
+# the retry command is the durability backstop (docs/webhooks.md).
+# Set WEBHOOK_DELIVERY_ASYNC=0 for synchronous first attempts.
+WEBHOOK_DELIVERY_ASYNC = (
+    os.environ.get("WEBHOOK_DELIVERY_ASYNC", "1") == "1"
+)
 # Overall bound on a web-page render (issue #64): a slow page must fail
 # with a clean error well before the front proxy gives up (~100s).
 URL_RENDER_TIMEOUT_SECONDS = _env_int("URL_RENDER_TIMEOUT_SECONDS", 60)
