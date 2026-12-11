@@ -134,10 +134,12 @@ export default function TrackDocumentPage({
             <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>Status</div>
             <div style={{ fontWeight: 600 }}>{doc.status}</div>
           </div>
-          <div>
-            <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>Sent by</div>
-            <div>{doc.sender_email}</div>
-          </div>
+          {doc.sender_email && (
+            <div>
+              <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>Sent by</div>
+              <div>{doc.sender_email}</div>
+            </div>
+          )}
           <div>
             <div style={{ fontSize: "0.8rem", opacity: 0.6 }}>Created</div>
             <div>{new Date(doc.created_at).toLocaleString()}</div>
@@ -312,7 +314,7 @@ export default function TrackDocumentPage({
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             {doc.sessions.map((s) => (
               <div
-                key={s.id}
+                key={s.id ?? s.order}
                 style={{ display: "flex", justifyContent: "space-between", gap: "1rem" }}
               >
                 <span>
