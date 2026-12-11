@@ -18,6 +18,9 @@ services:
       # DOMAIN is the hostname variable; STAGING_DOMAIN is the
       # legacy name and still works as a fallback in .env.staging.
       DJANGO_ALLOWED_HOSTS: ${DOMAIN:-${STAGING_DOMAIN}}
+      # Caddy terminates TLS in front of the API: trust its
+      # forwarded proto, or the production HTTPS redirect loops.
+      DJANGO_BEHIND_TLS_PROXY: "1"
       DATABASE_URL: postgres://signseen:signseen@db:5432/signseen
       FRONTEND_URL: https://${DOMAIN:-${STAGING_DOMAIN}}
       # Billing (issue #36 follow-up): without these passthroughs the
