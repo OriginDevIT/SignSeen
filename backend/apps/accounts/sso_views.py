@@ -37,7 +37,7 @@ from .sso import (
     verify_id_token,
 )
 from .two_step import issue_challenge
-from .views import _claim_documents, _clean_name, _error
+from .views import _adopt_verified_identity, _claim_documents, _clean_name, _error
 
 log = logging.getLogger(__name__)
 
@@ -217,6 +217,7 @@ def _resolve_account(provider, identity):
                 "the identity provider returned a different email for "
                 "this account - contact support"
             )
+        _adopt_verified_identity(linked.account)
         return linked.account
     account = Account.objects.filter(email=email).first()
     if account is not None:
@@ -228,9 +229,14 @@ def _resolve_account(provider, identity):
         SsoIdentity.objects.create(
             account=account, provider=provider, subject=identity["subject"]
         )
+        _adopt_verified_identity(account)
         return account
     name = _clean_name(identity.get("name")) or ""
-    account = Account.objects.create_user(email=email, name=name)
+    # The provider identity proves control of the address, so the
+    # account starts verified (#309).
+    account = Account.objects.create_user(
+        email=email, name=name, email_verified=True
+    )
     SsoIdentity.objects.create(
         account=account, provider=provider, subject=identity["subject"]
     )

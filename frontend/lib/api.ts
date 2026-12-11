@@ -665,6 +665,8 @@ export interface AccountInfo {
   billing_status: "active" | "suspended" | "paused" | "expired";
   /** Two-step authentication (#264): a TOTP second factor is on. */
   two_step_enabled: boolean;
+  /** Control of the email address has been proven (#309). */
+  email_verified: boolean;
 }
 
 interface AuthResult {
@@ -937,6 +939,24 @@ export function requestPasswordReset(email: string): Promise<void> {
     },
     { auth: false }
   );
+}
+
+/** Complete email verification from the emailed link (#309). */
+export function verifyEmail(uid: string, token: string): Promise<void> {
+  return req(
+    "/api/auth/verify-email/",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid, token }),
+    },
+    { auth: false }
+  );
+}
+
+/** Resend the verification email to the signed-in account (#309). */
+export function resendVerificationEmail(): Promise<void> {
+  return req("/api/auth/verify-email/resend/", { method: "POST" });
 }
 
 export function confirmPasswordReset(

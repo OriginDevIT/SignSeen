@@ -10,6 +10,7 @@ import re
 import stripe
 from django.contrib.auth import authenticate
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core import signing
 from django.core.mail import send_mail
 from django.core.cache import cache
 from django.conf import settings
@@ -56,9 +57,65 @@ def _claim_documents(account: Account) -> None:
     """
     from apps.signing.models import Document
 
+    # Claiming is keyed by email address alone, so it requires proof
+    # of control of that address (#309). An unverified account -
+    # registered with an address the registrant may not control -
+    # claims nothing; the documents stay owner-less until the
+    # address is verified.
+    if not account.email_verified:
+        return
     Document.objects.filter(
         owner__isnull=True, sender_email__iexact=account.email
     ).update(owner=account)
+
+
+_VERIFICATION_SALT = "signseen-email-verification"
+
+
+def _verification_token(account: Account) -> str:
+    """A signed, timestamped verification token for this account.
+    The email address rides inside the signature, so a token minted
+    for one address never verifies another."""
+    return signing.dumps(
+        {"uid": str(account.pk), "email": account.email},
+        salt=_VERIFICATION_SALT,
+    )
+
+
+def _send_verification_email(account: Account) -> None:
+    uid = urlsafe_base64_encode(force_bytes(str(account.pk)))
+    token = _verification_token(account)
+    verify_url = (
+        f"{settings.FRONTEND_URL}/verify-email?uid={uid}&token={token}"
+    )
+    send_mail(
+        "Verify your SignSeen email address",
+        "Verify your email address here:\n\n"
+        f"{verify_url}\n\n"
+        "If you did not create this account, ignore this email.",
+        settings.DEFAULT_FROM_EMAIL,
+        [account.email],
+        fail_silently=True,
+    )
+
+
+def _adopt_verified_identity(account: Account) -> None:
+    """A Google / SSO identity has proven control of the account's
+    email address (#309).
+
+    For an already verified account nothing changes - a password the
+    verified owner set stays valid. For an unverified account the
+    existing password was set without proof of inbox control, so it
+    is invalidated, existing session tokens are deleted, and the
+    address is marked verified. The caller mints a fresh token for
+    the identity sign-in afterwards.
+    """
+    if account.email_verified:
+        return
+    account.set_unusable_password()
+    account.email_verified = True
+    account.save(update_fields=["password", "email_verified"])
+    Token.objects.filter(user=account).delete()
 
 _token_generator = PasswordResetTokenGenerator()
 
@@ -84,6 +141,7 @@ def _account_payload(account: Account) -> dict:
         "alerts_enabled": account.alerts_enabled,
         "billing_status": account.billing_status,
         "two_step_enabled": account.two_step_enabled,
+        "email_verified": account.email_verified,
     }
 
 
@@ -114,10 +172,24 @@ def signup(request):
         if cleaned is None:
             return _error("name must be at most 120 characters")
         name = cleaned
+    # SSO enforcement (#309): a domain whose organisation requires
+    # SSO sign-in gets no password account at all - creating one
+    # would leave a password credential the enforcement is meant to
+    # rule out, and would pre-register the address ahead of its
+    # owner.
+    enforcing = enforcing_provider_for_email(email)
+    if enforcing is not None:
+        return _error(
+            f"sign in with {enforcing.name} instead - password "
+            "accounts are disabled for this organisation",
+            403,
+        )
     if Account.objects.filter(email=email).exists():
         return _error("an account with this email already exists", 409)
     account = Account.objects.create_user(email=email, password=password, name=name)
-    _claim_documents(account)
+    # Unverified until the verification link is used (#309): no
+    # document claiming happens at signup.
+    _send_verification_email(account)
     token, _ = Token.objects.get_or_create(user=account)
     return Response(
         {"token": token.key, "account": _account_payload(account)},
@@ -292,8 +364,9 @@ def google_login(request):
     The Google ID token is verified server-side; the account is keyed
     by its verified email, so a Google sign-in for an existing password
     account links to that account (same id, tier, and library) instead
-    of creating a duplicate. New accounts get an unusable password -
-    they can set one later via password reset.
+    of creating a duplicate. Linking to an unverified account
+    invalidates its pre-registered password (#309). New accounts get
+    an unusable password - they can set one later via password reset.
     """
     if not settings.GOOGLE_OAUTH_CLIENT_ID:
         return _error("google sign-in is not configured on this server", 503)
@@ -313,11 +386,17 @@ def google_login(request):
     account = Account.objects.filter(email=identity["email"]).first()
     if account is None:
         # A verified Google name seeds the account; an overlong one is
-        # dropped rather than stored truncated.
+        # dropped rather than stored truncated. The Google identity
+        # proves control of the address, so the account starts
+        # verified (#309).
         google_name = _clean_name(identity.get("name"))
         account = Account.objects.create_user(
-            email=identity["email"], name=google_name or ""
+            email=identity["email"],
+            name=google_name or "",
+            email_verified=True,
         )
+    else:
+        _adopt_verified_identity(account)
     _claim_documents(account)
     return _login_response(account)
 
@@ -367,10 +446,14 @@ def _delete_owned_documents(account: Account) -> None:
     """
     from apps.signing.models import Document
 
-    docs = Document.objects.filter(
-        Q(owner=account)
-        | Q(owner__isnull=True, sender_email__iexact=account.email)
-    )
+    # Owner-less documents keyed by this email address are included
+    # only for a verified address (#309) - the same proof claiming
+    # requires, so an unverified account cannot delete another
+    # sender's documents by registering their address.
+    owned = Q(owner=account)
+    if account.email_verified:
+        owned |= Q(owner__isnull=True, sender_email__iexact=account.email)
+    docs = Document.objects.filter(owned)
     for doc in docs:
         for field in doc.fields.all():
             if field.value_file:
@@ -717,7 +800,77 @@ def password_reset_confirm(request):
     if not _token_generator.check_token(account, token):
         return _error("invalid or expired reset link")
     account.set_password(password)
-    account.save(update_fields=["password"])
+    # The reset link proves control of the inbox (#309), so the
+    # address is verified from here and its documents can claim.
+    account.email_verified = True
+    account.save(update_fields=["password", "email_verified"])
     # Invalidate existing API tokens on password change.
     Token.objects.filter(user=account).delete()
+    _claim_documents(account)
     return Response({"status": "password updated"})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@authentication_classes([])
+def verify_email(request):
+    """Complete email verification from the emailed link (#309).
+
+    The signed token carries the account id and email address and
+    expires after EMAIL_VERIFICATION_TIMEOUT_SECONDS. A valid token
+    marks the address verified and claims its owner-less documents.
+    An already verified account answers the same success, so a
+    re-clicked link is harmless.
+    """
+    uid = request.data.get("uid") or ""
+    token = request.data.get("token") or ""
+    try:
+        pk = force_str(urlsafe_base64_decode(uid))
+        account = Account.objects.get(pk=pk, is_active=True)
+        payload = signing.loads(
+            token,
+            salt=_VERIFICATION_SALT,
+            max_age=settings.EMAIL_VERIFICATION_TIMEOUT_SECONDS,
+        )
+    except (
+        ValueError,
+        Account.DoesNotExist,
+        signing.BadSignature,
+        signing.SignatureExpired,
+    ):
+        return _error("invalid or expired verification link")
+    if (
+        not isinstance(payload, dict)
+        or payload.get("uid") != str(account.pk)
+        or payload.get("email") != account.email
+    ):
+        return _error("invalid or expired verification link")
+    if not account.email_verified:
+        account.email_verified = True
+        account.save(update_fields=["email_verified"])
+    _claim_documents(account)
+    return Response({"status": "email verified"})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def resend_verification_email(request):
+    """Resend the verification email to the signed-in account
+    (#309). Rate-limited per account; an already verified account
+    answers success without sending."""
+    account = request.user
+    if account.email_verified:
+        return Response({"status": "email already verified"})
+    key = f"verify-email-resend:{account.pk}"
+    sent = cache.get(key, 0)
+    if sent >= settings.EMAIL_VERIFICATION_RESEND_MAX:
+        return _error(
+            "too many verification emails - try again later", 429
+        )
+    cache.set(
+        key,
+        sent + 1,
+        timeout=settings.EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS,
+    )
+    _send_verification_email(account)
+    return Response({"status": "verification email sent"})

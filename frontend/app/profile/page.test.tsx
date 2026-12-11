@@ -50,6 +50,7 @@ const ACCOUNT: AccountInfo = {
   alerts_enabled: true,
   billing_status: "active",
   two_step_enabled: false,
+  email_verified: true,
 };
 
 afterEach(() => {
