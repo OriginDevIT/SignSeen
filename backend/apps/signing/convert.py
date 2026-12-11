@@ -7,11 +7,13 @@
 Both paths are verified against real binaries (see tests).
 """
 
+import io
 import logging
 import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from django.conf import settings
 from weasyprint import HTML
@@ -29,11 +31,77 @@ class ConversionError(Exception):
     pass
 
 
+# Magic bytes per accepted extension (#316). The extension alone
+# proves nothing: arbitrary bytes renamed to .docx must not reach
+# the LibreOffice parser.
+_PDF_MAGIC = b"%PDF-"
+_DOC_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")  # OLE2 compound file
+_DOCX_MAGIC = b"PK\x03\x04"  # zip container
+
+
+def validate_document_bytes(data: bytes, suffix: str) -> None:
+    """Raise ConversionError unless the bytes match the extension:
+    PDF header, DOC OLE2 signature, or a DOCX zip container that
+    actually carries word/document.xml (a renamed zip or
+    executable is not a document)."""
+    if suffix == ".pdf":
+        if data[: len(_PDF_MAGIC)] != _PDF_MAGIC:
+            raise ConversionError("file must be a PDF")
+        return
+    if suffix == ".doc":
+        if data[: len(_DOC_MAGIC)] != _DOC_MAGIC:
+            raise ConversionError(
+                "file content does not match the .doc extension"
+            )
+        return
+    if suffix == ".docx":
+        if data[: len(_DOCX_MAGIC)] != _DOCX_MAGIC:
+            raise ConversionError(
+                "file content does not match the .docx extension"
+            )
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                names = archive.namelist()
+        except zipfile.BadZipFile:
+            raise ConversionError(
+                "file content does not match the .docx extension"
+            )
+        if "word/document.xml" not in names:
+            raise ConversionError(
+                "file content does not match the .docx extension"
+            )
+        return
+    raise ConversionError(f"unsupported office format: {suffix or '(none)'}")
+
+
+# Per-conversion LibreOffice profile: macro security at the
+# strictest level (3 = only macros from trusted locations run, and
+# the profile has none), so a document carrying auto-run macros
+# converts as inert content. Written into the private profile
+# before soffice starts; headless conversion has no prompt to
+# answer, so the level is the whole policy.
+_MACRO_SECURITY_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+</oor:items>
+"""
+
+
+def _write_macro_disabled_profile(profile_dir: str) -> None:
+    user_dir = os.path.join(profile_dir, "user")
+    os.makedirs(user_dir, exist_ok=True)
+    with open(
+        os.path.join(user_dir, "registrymodifications.xcu"), "w"
+    ) as f:
+        f.write(_MACRO_SECURITY_PROFILE)
+
+
 def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
     """Convert .doc/.docx bytes to PDF. Raises ConversionError on failure."""
     suffix = os.path.splitext(filename)[1].lower()
     if suffix not in (".doc", ".docx"):
         raise ConversionError(f"unsupported office format: {suffix or '(none)'}")
+    validate_document_bytes(data, suffix)
 
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, f"input{suffix}")
@@ -41,12 +109,17 @@ def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
             f.write(data)
         # A private user profile per conversion: concurrent workers must not
         # share LibreOffice's default profile (it refuses a second instance).
-        profile = f"file://{tmp}/profile"
+        # The profile also carries the macro-disabled policy above.
+        profile_dir = os.path.join(tmp, "profile")
+        _write_macro_disabled_profile(profile_dir)
+        profile = f"file://{profile_dir}"
         try:
             proc = subprocess.run(
                 [
                     "soffice",
                     "--headless",
+                    "--nologo",
+                    "--norestore",
                     f"-env:UserInstallation={profile}",
                     "--convert-to",
                     "pdf",
@@ -60,13 +133,21 @@ def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
         except subprocess.TimeoutExpired:
             raise ConversionError("document conversion timed out")
         if proc.returncode != 0:
-            detail = proc.stderr.decode(errors="replace")[-500:]
-            raise ConversionError(f"document conversion failed: {detail}")
+            # Converter stderr can carry filesystem paths and parser
+            # detail: server log only, never the API response.
+            log.warning(
+                "document conversion failed: %s",
+                proc.stderr.decode(errors="replace")[-500:],
+            )
+            raise ConversionError("document conversion failed")
         out = os.path.join(tmp, "input.pdf")
         if not os.path.exists(out):
             raise ConversionError("document conversion produced no output")
         with open(out, "rb") as f:
-            return f.read()
+            pdf_bytes = f.read()
+        if pdf_bytes[: len(_PDF_MAGIC)] != _PDF_MAGIC:
+            raise ConversionError("document conversion produced no output")
+        return pdf_bytes
 
 
 def validate_public_url(url: str) -> None:

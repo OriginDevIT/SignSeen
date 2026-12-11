@@ -48,7 +48,12 @@ from apps.core.authentication import OptionalTokenAuthentication
 from apps.webhooks.events import emit_event_after_commit
 
 from .hashing import next_event_hash, record_event, verify_chain
-from .convert import ConversionError, convert_office_to_pdf, render_url_to_pdf
+from .convert import (
+    ConversionError,
+    convert_office_to_pdf,
+    render_url_to_pdf,
+    validate_document_bytes,
+)
 from .limits import (
     LimitExceeded,
     check_can_create_document,
@@ -394,12 +399,14 @@ def create_document(request):
         return _error("file must be a PDF, DOC, or DOCX")
 
     try:
+        # Magic-byte check before anything parses the upload: the
+        # extension alone proves nothing (#316).
+        data = upload.read()
+        validate_document_bytes(data, ext)
         if ext == ".pdf":
-            pdf_bytes = upload.read()
-            if pdf_bytes[:5] != b"%PDF-":
-                return _error("file must be a PDF")
+            pdf_bytes = data
         else:
-            pdf_bytes = convert_office_to_pdf(upload.read(), original_filename)
+            pdf_bytes = convert_office_to_pdf(data, original_filename)
     except ConversionError as exc:
         return _error(str(exc))
 

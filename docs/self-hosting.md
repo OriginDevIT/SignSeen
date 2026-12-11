@@ -169,7 +169,14 @@ Built into the app:
   per 15 minutes, then HTTP 429 until the window lapses;
   `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_FAILURE_WINDOW_SECONDS`).
 - Uploads are size-capped (25 MB documents, 5 MB images) and documents
-  are type-checked at intake (PDF/DOC/DOCX/URL only).
+  are type-checked at intake (PDF/DOC/DOCX/URL only) by magic bytes,
+  not just extension: PDF header, DOC OLE2 signature, and a DOCX zip
+  container carrying `word/document.xml`. DOC/DOCX conversion runs
+  headless LibreOffice with a per-conversion profile whose macro
+  security level refuses document macros. Residual risk: conversion
+  still parses untrusted documents in a large native binary, so keep
+  the API container isolated (no cloud credentials, egress rules) as
+  the outer layer.
 - Passwords are stored as salted hashes; signing links use unguessable
   tokens; the Stripe webhook verifies signatures.
 

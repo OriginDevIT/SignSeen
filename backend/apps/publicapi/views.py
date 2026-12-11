@@ -30,7 +30,11 @@ from rest_framework.decorators import (
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.signing.convert import ConversionError, convert_office_to_pdf
+from apps.signing.convert import (
+    ConversionError,
+    convert_office_to_pdf,
+    validate_document_bytes,
+)
 from apps.signing.hashing import record_event
 from apps.signing.limits import LimitExceeded, check_can_create_document
 from apps.signing.models import Document, SigningSession
@@ -179,12 +183,14 @@ def _create_document(request):
         return _error("file must be a PDF, DOC, or DOCX")
 
     try:
+        # Magic-byte check before anything parses the upload: the
+        # extension alone proves nothing (#316).
+        data = upload.read()
+        validate_document_bytes(data, ext)
         if ext == ".pdf":
-            pdf_bytes = upload.read()
-            if pdf_bytes[:5] != b"%PDF-":
-                return _error("file must be a PDF")
+            pdf_bytes = data
         else:
-            pdf_bytes = convert_office_to_pdf(upload.read(), original_filename)
+            pdf_bytes = convert_office_to_pdf(data, original_filename)
     except ConversionError as exc:
         return _error(str(exc))
 
