@@ -96,6 +96,18 @@ To use a real SMTP account on staging instead, set `EMAIL_BACKEND`,
 `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
 and `EMAIL_USE_TLS` in `.env.staging` and redeploy.
 
+## Cloudflare (optional)
+
+Staging works with DNS pointing straight at the VM, with no
+Cloudflare in front: Caddy terminates TLS and sets
+`X-Forwarded-For` to the direct peer address for `/api/*`
+requests. With Cloudflare proxying DNS, Caddy instead copies
+Cloudflare's `CF-Connecting-IP` (the real client address) into
+`X-Forwarded-For`. The API-side behavior of each setup, including
+the shared verification rate-limit bucket without Cloudflare and
+the firewall requirement that makes `CF-Connecting-IP`
+trustworthy, is described in `docs/self-hosting.md`, section 8.
+
 ## Caveats (staging, not prod)
 
 - **Ephemeral data**: uploads, signed PDFs, and the database live on the
