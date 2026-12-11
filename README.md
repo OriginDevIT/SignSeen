@@ -257,7 +257,7 @@ been run yet.
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt  # runtime + test dependencies
 python -m pytest        # run tests
 python manage.py runserver
 ```
