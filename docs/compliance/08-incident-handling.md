@@ -25,9 +25,10 @@ of reading a plan that does not exist.
   what the steps are, or what the timeframes are. No severity
   classification, no containment or eradication steps, no
   post-incident review.
-- **No security-contact channel.** There is no published address
-  or procedure for reporting a vulnerability (no
-  `SECURITY.md`, no security contact in the README).
+- **No security-contact channel on `main` yet.** A `SECURITY.md`
+  naming a disclosure contact, supported versions, and reporting
+  scope is in review, pending merge. Until it lands there is no
+  published address or procedure for reporting a vulnerability.
 - **No breach notification procedure.** Nothing in the code or
   docs describes how affected senders or signers are notified, or
   within what timeframe, if personal data is exposed.
@@ -45,10 +46,10 @@ of reading a plan that does not exist.
 
 ## Planned
 
-A written incident response plan, a security-contact channel, and
-a breach notification procedure are **Planned**, not current.
-They belong in follow-up issues (this pack adds no controls, per
-issue #265 scope). Until they exist, the honest statement for a
-security review is: detection is limited to the tamper-evident
-audit trail and the revocation controls above; response is ad hoc.
-See `09-gaps.md`, G1.
+The security-contact channel is in review, pending merge (see
+above). A written incident response plan and a breach
+notification procedure remain **Planned**, not current, and the
+disclosure channel alone does not close G1. Until they exist, the
+honest statement for a security review is: detection is limited
+to the tamper-evident audit trail and the revocation controls
+above; response is ad hoc. See `09-gaps.md`, G1.

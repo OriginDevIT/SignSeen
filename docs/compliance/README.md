@@ -10,11 +10,18 @@ labelled **Planned**, never stated as current.
 
 | Field | Value |
 | --- | --- |
-| Pack version | 1.0 |
-| Pack date | 2026-12-10 |
+| Pack version | 1.1 |
+| Pack date | 2026-12-11 |
 | Describes | SignSeen at the pre-release state ahead of `v0.1.0-alpha` |
 | Frontend package version | 0.1.0 (`frontend/package.json`) |
 | License | GPL-3.0 (`LICENSE`) |
+
+Version 1.1 records three further findings from a security review
+of the tree (gap register G16-G18) and marks G1, G10, and G15 as
+having fixes in review, pending merge. A status of "fix in review,
+pending merge" describes work that is not on `main` yet; the gap
+statement remains the accurate description of the current tree
+until the fix lands.
 
 No release tag exists yet at the time of writing. Re-issue this pack
 when `v0.1.0-alpha` is tagged, and again at each release: the version
