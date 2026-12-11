@@ -14,9 +14,12 @@ export class ApiError extends Error {
 }
 
 export interface SessionSummary {
-  id: string;
-  signer_name: string;
-  signer_email: string;
+  /** Absent from the anonymous tracking payload (#318), which
+   * carries per-signer progress only - no ids, names, or email
+   * addresses. Present for the owner / draft-token holder. */
+  id?: string;
+  signer_name?: string;
+  signer_email?: string;
   status: string;
   order: number;
   /** When the signer submitted their signature; null until signed. */
@@ -47,14 +50,16 @@ export interface DocumentInfo {
   id: string;
   title: string;
   status: string;
-  sender_email: string;
+  /** Absent from the anonymous tracking payload (#318); present
+   * for the owner, the draft-token holder, and dashboard lists. */
+  sender_email?: string;
   /** Signed, expiring download link for the original upload
    * (#308). Null unless the caller holds file access (owner,
    * draft-token holder, signer session, signed archive). */
-  original_file: string | null;
+  original_file?: string | null;
   /** Signed, expiring download link for the sealed PDF (#308),
    * under the same access rule as original_file. */
-  signed_file: string | null;
+  signed_file?: string | null;
   signing_mode: "sequential" | "parallel";
   /** Sender option (#73): every signer must attach a witness photo. */
   photo_required: boolean;
@@ -660,7 +665,7 @@ export function sessionFieldImageUrl(token: string, fieldId: string): string {
 
 /** Absolute URL for a file path returned by the API (a signed
  * download link or the public brand-logo path, #308). */
-export function mediaUrl(path: string | null): string | null {
+export function mediaUrl(path: string | null | undefined): string | null {
   if (!path) return null;
   return path.startsWith("http") ? path : `${API_BASE}${path}`;
 }
@@ -1008,13 +1013,11 @@ export function myDashboard(): Promise<DashboardData> {
 }
 
 /** Tracking page data for a document (status + signed download).
- * Sends the stored sender token when there is one: the server
- * returns the owner-only signing_url to the document's owner and
- * the public fields to everyone else (anonymous or stale-token
- * requests included). A draft token opens the draft detail (and its
- * draft_token) to the anonymous sender who holds it, and keeps
- * file-download access after send (#308). A signer session token
- * likewise carries file access for the ceremony completion view. */
+ * The payload is trimmed by caller (#318): the full payload goes
+ * to the owner or the draft-token holder; a signer session token
+ * gets the tracking fields plus file links; everyone else gets
+ * tracking fields only, with no email addresses or file URLs. A
+ * draft token also keeps file-download access after send (#308). */
 export function getDocument(
   docId: string,
   draftToken?: string | null,

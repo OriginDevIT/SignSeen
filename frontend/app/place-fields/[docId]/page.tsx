@@ -174,7 +174,9 @@ export default function PlaceFieldsPage() {
         setDoc(d);
         setFields(f.fields);
         setPageCount(f.page_count);
-        if (d.sessions && d.sessions.length > 0) {
+        if (d.sessions && d.sessions.length > 0 && d.sessions[0].id) {
+          // Field placement is sender-only, so the full payload
+          // (with session ids) is what this page receives (#318).
           setSessionId(d.sessions[0].id);
         } else if (
           d.status === "draft" &&
