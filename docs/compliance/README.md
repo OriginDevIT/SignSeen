@@ -12,7 +12,7 @@ labelled **Planned**, never stated as current.
 | --- | --- |
 | Pack version | 1.0 |
 | Pack date | 2026-12-10 |
-| Describes | SignSeen at commit `1ec5856` (tip of `fix/azure-deploy-273`), the pre-release state ahead of `v0.1.0-alpha` |
+| Describes | SignSeen at the pre-release state ahead of `v0.1.0-alpha` |
 | Frontend package version | 0.1.0 (`frontend/package.json`) |
 | License | GPL-3.0 (`LICENSE`) |
 
