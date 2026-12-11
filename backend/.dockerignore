@@ -1,0 +1,21 @@
+# Build context for backend/Dockerfile. Local state and secrets stay
+# out of the image; application code, migrations, and requirements
+# files are not excluded.
+.git
+.env
+.env.*
+!.env.example
+media/
+db.sqlite3
+db.sqlite3-journal
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+node_modules/
+*.log
+.DS_Store
