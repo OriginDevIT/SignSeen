@@ -10,6 +10,11 @@
 # See docs/self-hosting.md for the full walkthrough, the daily cron
 # jobs, and the backup routine. The Caddyfile reads the hostname
 # from DOMAIN, the same variable this overlay uses throughout.
+#
+# Requires Docker Compose v2.24 or newer: this overlay uses the
+# !reset tag to drop the development stack's published ports (see
+# the api service below). Only Caddy (80/443) is reachable from
+# outside the host; api, web, and db talk over the compose network.
 
 services:
   api:
@@ -49,6 +54,15 @@ services:
     volumes:
       - ./backend:/app
       - media:/app/media
+    # No published host port: the base file publishes 8000 on all
+    # interfaces for local development, and Compose appends ports
+    # lists when merging files, so a loopback mapping here would
+    # leave the public one in place. !reset (Compose v2.24+) drops
+    # the base mapping; Caddy reaches the API over the compose
+    # network. This is what makes TRUST_PROXY_FORWARDED_FOR=1
+    # above safe: no client can reach the API except through
+    # Caddy, which overwrites X-Forwarded-For.
+    ports: !reset []
     restart: unless-stopped
 
   web:
@@ -60,11 +74,20 @@ services:
       NEXT_PUBLIC_API_URL: https://${DOMAIN}
       NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
       NEXT_PUBLIC_GHL_CHAT_WIDGET_ID: ${NEXT_PUBLIC_GHL_CHAT_WIDGET_ID:-}
+    # No published host port (base file: 3000 for development);
+    # !reset drops the base mapping instead of appending to it.
+    # Caddy reaches the web app over the compose network.
+    ports: !reset []
     restart: unless-stopped
 
   db:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+    # No published host port (base file: 5432 for development);
+    # !reset drops the base mapping instead of appending to it.
+    # The API reaches Postgres over the compose network, so the
+    # database is not reachable from outside the host at all.
+    ports: !reset []
     restart: unless-stopped
 
   caddy:

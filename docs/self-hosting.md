@@ -46,9 +46,14 @@ distribution model belong with a lawyer who knows the facts.
 ## 1. Prerequisites
 
 - A Linux host (2 GB RAM minimum; the LibreOffice/WeasyPrint intake
-  converters are the hungry part) with Docker + Docker Compose v2.
+  converters are the hungry part) with Docker + Docker Compose
+  v2.24 or newer (the production and staging overlays use the
+  `!reset` merge tag, added in Compose v2.24; check with
+  `docker compose version`).
 - A DNS name pointing at the host (Caddy gets a Let's Encrypt
-  certificate for it automatically; ports 80 and 443 must be reachable).
+  certificate for it automatically; ports 80 and 443 must be
+  reachable - they are the only ports the production stack
+  publishes).
 
 ## 2. Configure
 
@@ -161,7 +166,12 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 The production overlay already sets: `DJANGO_DEBUG=0`, a required
 secret key, host allow-listing to your domain, HSTS (1 year), secure
 session/CSRF cookies, `X-Frame-Options: DENY`, and TLS via Caddy with
-the API trusting its `X-Forwarded-Proto`. With `DJANGO_DEBUG=0` the
+the API trusting its `X-Forwarded-Proto`. It also publishes no host
+ports for the API, web app, or Postgres - the development stack's
+8000/3000/5432 mappings are dropped in the merged configuration, so
+Caddy on 80/443 is the only way in from outside the host and the
+database is reachable only over the compose network (section 8
+shows how to verify this). With `DJANGO_DEBUG=0` the
 app also refuses to start on a missing, placeholder, or short
 secret key, or on a wildcard host list - a deployment that forgets
 either fails loudly instead of serving with development defaults.
@@ -282,8 +292,34 @@ every request reaches the API through a proxy that overwrites
 directly (for example a published API port with no proxy in front,
 or a proxy that appends to the header instead of replacing it):
 a client-supplied value would then choose its own rate-limit
-bucket. In the bundled stack, keep the API port unreachable from
-outside the host so Caddy is the only way in.
+bucket. In the bundled stack the compose files enforce this: the
+production and staging overlays drop the development stack's
+published ports for the API (8000), web app (3000), and Postgres
+(5432) with the `!reset` merge tag (Compose v2.24 or newer), so in
+the merged configuration none of the three publishes a host port
+and Caddy on 80/443 is the only way in. (A plain `ports` list in
+an overlay would not do this: Compose appends port mappings when
+merging files, so a loopback mapping would leave the base file's
+all-interfaces mapping in place.) Staging Mailpit binds
+`127.0.0.1` only for the same reason. Verify the merged result
+before or after launch:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  --env-file .env.prod config | grep -A 4 ports
+# Only caddy lists published ports (80 and 443); api, web, and db
+# have no ports entry at all.
+ss -tlnp | grep -E ':(8000|3000|5432)\b'
+# No output: nothing listens on those ports on the host.
+```
+
+A host firewall that allows only 80/443 (plus SSH) inbound is
+still worth having as defense in depth - it covers a future
+overlay edit or an extra compose file re-publishing a port - but
+it is no longer the only thing keeping the API and database off
+the network. Note that Docker's published ports bypass some
+host firewall setups (ufw rules in particular), which is why the
+compose files not publishing the ports is the primary control.
 
 `CF-Connecting-IP` is only meaningful when the
 origin accepts traffic solely through Cloudflare. If the host is

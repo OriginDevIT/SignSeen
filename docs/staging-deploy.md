@@ -72,6 +72,18 @@ First build takes a while (LibreOffice layer). Then:
 Caddy provisions the Let's Encrypt certificate automatically on first
 request (DNS must already resolve).
 
+The staging overlay requires Docker Compose v2.24 or newer (it uses
+the `!reset` merge tag; the install above gets the current release -
+check with `docker compose version`). Only Caddy (80/443) is
+reachable from outside the VM: the overlay drops the development
+stack's published API (8000), web (3000), and Postgres (5432) ports
+in the merged configuration, and Mailpit binds loopback only. Verify
+with `docker compose -f docker-compose.yml -f
+docker-compose.staging.yml --env-file .env.staging config` - only
+caddy lists published 80/443, mailpit lists `127.0.0.1` bindings, and
+api/web/db have no ports entry. No GCP firewall rules are needed
+beyond HTTP/HTTPS (and SSH).
+
 ## 6. Run the manual tests
 
 Follow `docs/manual-test-script.md`, replacing `localhost` URLs with the
@@ -81,16 +93,21 @@ real domain.
 ## Mail on staging (Mailpit)
 
 Staging never sends real email. The compose stack runs Mailpit: every
-message the app sends (signer invites, sealed copies, password resets)
-is captured on the box and viewable at
-`http://<staging-server-ip>:8025`. Mailpit keeps the 500 most recent
-messages by default.
+message the app sends (signer invites, sealed copies, password resets,
+verification links) is captured on the box. Mailpit keeps the 500 most
+recent messages by default.
 
-If the UI doesn't load, the GCP firewall is likely blocking port 8025:
-allow TCP 8025 to the staging VM in the GCP console (VPC network →
-Firewall), then retry. Port 1025 (SMTP) is also published on the host
-by the staging overlay, but only the API container talks to it over the
-compose network, so it needs no firewall rule.
+Mailpit binds `127.0.0.1` only (UI 8025, SMTP 1025) - captured mail
+carries live signing and verification links, so it is never exposed
+on the VM's public address and needs no GCP firewall rule. Reach the
+UI through an SSH tunnel from your workstation:
+
+```bash
+ssh -L 8025:127.0.0.1:8025 <user>@<staging-server-ip>
+# then open http://localhost:8025
+```
+
+Only the API container talks to SMTP 1025, over the compose network.
 
 To use a real SMTP account on staging instead, set `EMAIL_BACKEND`,
 `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
