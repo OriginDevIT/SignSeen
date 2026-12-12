@@ -14,9 +14,13 @@
 	# would blank X-Forwarded-For. The header is not stripped here:
 	# Caddy cannot distinguish a forged CF-Connecting-IP from a
 	# Cloudflare-set one, and the matcher below keys on its
-	# presence. The app honours the header only when
-	# TRUST_CF_CONNECTING_IP=1 and never trusts X-Forwarded-For, so
-	# a forged header has no effect while the flag is off. See
+	# presence. The app honours CF-Connecting-IP only when
+	# TRUST_CF_CONNECTING_IP=1. It honours the single
+	# X-Forwarded-For value written here only when
+	# TRUST_PROXY_FORWARDED_FOR=1 (the bundled compose overlays set
+	# it), and even then it rejects a value that merely echoes an
+	# untrusted CF-Connecting-IP header, so a forged header has no
+	# effect while the Cloudflare flag is off. See
 	# docs/self-hosting.md for the client-IP behavior of each setup.
 	@api_cloudflare {
 		path /api/*
