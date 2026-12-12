@@ -243,6 +243,15 @@ paths:
         Creates one signing session per signer, in list order, flips
         the draft to pending, and emails each signer their signing
         link. The response carries signer status, never the links.
+        A 400 means the stored signer list is invalid (for example
+        no signers, too many signers for the tier, a duplicate or
+        invalid signer email, or a free-tier second signer who is
+        not the sender) or a placed field is assigned to a signer
+        who was removed from the list - delete those fields or add
+        the signer back. A 409 means the document is not a draft
+        (only a draft can be sent), the free-tier limit of 1 pending
+        document is already reached, or the signing deadline has
+        already passed.
       parameters:
         - $ref: "#/components/parameters/DocId"
       responses:
@@ -260,6 +269,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Signer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":

@@ -154,6 +154,24 @@ signer status), or webhooks - not the embed events.
 
 ## Security
 
+- The embed route can be framed by any https site. Its
+  `frame-ancestors` policy is `https:` (plus http localhost for
+  development), with no allowlist of host origins - any host
+  application can embed its signers' ceremonies without
+  registering first, and that also means there is no framing
+  check standing between a stolen signer link and a hostile
+  page. Anyone who obtains a signer's link can present that
+  signer's ceremony, framed inside a page of their choosing,
+  and try to get the signer to sign there. The ceremony itself
+  still shows the real document and sender, and events still go
+  only to the `parent` origin named in the URL - but the page
+  around the frame is whatever the holder of the link built.
+  Treat a signing link as a credential for that signer: send it
+  only to the signer, only over channels the signer controls,
+  never publish it, never put it in a page other people can
+  read, and do not reuse one signer's link for another signer.
+  If a link may have leaked, cancel the document through the
+  public API and send a new one, so the old link stops working.
 - The iframe URL carries one signer's token, and the host page
   already holds that signer's link - embedding it discloses nothing
   new. The session API returns `token` and `signing_url` as null

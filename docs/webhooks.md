@@ -61,6 +61,13 @@ A document cancelled by its sender emits no webhook event: there
 is no subscriber-visible state change beyond the cancel itself,
 which the sender initiated.
 
+Anonymous ownerless documents emit no webhook events at all.
+Endpoints belong to an account, and an anonymous send has no
+account, so there is no endpoint to deliver to - every event
+above fires only for documents owned by an account. A sender who
+needs webhook notifications must send from an account (web
+dashboard or public API), not as an anonymous one-off send.
+
 ## Payload
 
 Every delivery POSTs one JSON object. It carries the event type,

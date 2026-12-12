@@ -318,6 +318,29 @@ you are not billed while a job is idle between runs.
 - **One region.** The app runs in one region (`nyc` in the
   spec); change `region` in the spec before creating the app if
   you want another.
+- **Rate limits share one client-address bucket.** This
+  deployment shape sets no client-IP trust flag
+  (`TRUST_CF_CONNECTING_IP` / `TRUST_PROXY_FORWARDED_FOR` stay
+  off), so the API resolves every request's client address to
+  `REMOTE_ADDR` - the platform proxy in front of the API, not
+  the visitor. Address-keyed rate limits are therefore
+  effectively shared across all clients: public verification
+  (1 per minute, 20 per hour per client address) is one bucket
+  for the whole deployment, so one visitor's checks can rate
+  limit everyone else's, and the login-failure, signup, and
+  password-reset limits (keyed on email plus client address)
+  count attempts from any source toward the same bucket for a
+  given email. Setting `TRUST_PROXY_FORWARDED_FOR=1` is not a
+  fix for this shape: that flag is only safe behind a proxy
+  that overwrites `X-Forwarded-For` with a single value, and
+  where the platform proxy appends to the header instead, the
+  multi-value chain is rejected and resolution still falls
+  back to `REMOTE_ADDR`. A trusted-proxy hop-count setting that
+  would resolve the real client address behind appending
+  platform proxies is tracked in issue #366. Putting Cloudflare
+  in front of the deployment (with the origin not reachable
+  around it) and setting `TRUST_CF_CONNECTING_IP=1` is the
+  current way to get per-client buckets.
 - **No framing headers on purpose.** The web app is deliberately
   served without `X-Frame-Options` / `frame-ancestors`
   restrictions: embedded signing
