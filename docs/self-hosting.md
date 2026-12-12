@@ -421,6 +421,8 @@ likely to change appear in `.env.prod.example` and
 | `SSO_HTTP_TIMEOUT_SECONDS` | `10` | Bound on each request to the identity provider (discovery, JWKS, code exchange). |
 | `TWO_STEP_CHALLENGE_TTL_SECONDS` | `600` | Lifetime of a two-step sign-in challenge token. See docs/two-step-authentication.md. |
 | `TWO_STEP_MAX_CHALLENGE_ATTEMPTS` | `5` | Second-factor attempts allowed per challenge before it is invalidated. |
+| `TWO_STEP_MAX_FAILED_ATTEMPTS` | `10` | Failed second-factor attempts allowed per account across challenges before the second factor locks. A successful second factor resets the count; first-factor success does not. See docs/two-step-authentication.md. |
+| `TWO_STEP_LOCKOUT_SECONDS` | `900` | How long the second factor stays locked once the failure cap above is reached. Attempts during the lockout answer HTTP 429 and spend nothing. |
 | `TWO_STEP_ENCRYPTION_KEY` | blank (derived from `DJANGO_SECRET_KEY`) | Fernet key encrypting stored TOTP secrets. |
 | `WEBHOOK_DELIVERY_TIMEOUT` | `5` | Seconds a webhook receiver has to answer an attempt. See docs/webhooks.md. |
 | `WEBHOOK_MAX_CONSECUTIVE_FAILURES` | `5` | Failed deliveries in a row before an endpoint is auto-disabled. |

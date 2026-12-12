@@ -61,6 +61,8 @@ services:
       EMAIL_USE_TLS: ${EMAIL_USE_TLS:-0}
       DEFAULT_FROM_EMAIL: "${DEFAULT_FROM_EMAIL:-SignSeen <hello@getsignseen.com>}"
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      TWO_STEP_MAX_FAILED_ATTEMPTS: ${TWO_STEP_MAX_FAILED_ATTEMPTS:-}
+      TWO_STEP_LOCKOUT_SECONDS: ${TWO_STEP_LOCKOUT_SECONDS:-}
     volumes:
       - ./backend:/app
       - media:/app/media

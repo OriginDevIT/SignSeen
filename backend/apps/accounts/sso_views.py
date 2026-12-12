@@ -40,7 +40,7 @@ from .sso import (
     unsign_state,
     verify_id_token,
 )
-from .two_step import issue_challenge
+from .two_step import issue_challenge, second_factor_locked
 from .views import _adopt_verified_identity, _claim_documents, _clean_name, _error
 
 log = logging.getLogger(__name__)
@@ -184,6 +184,14 @@ def sso_callback(request):
         return account
     _claim_documents(account)
     if account.two_step_enabled:
+        # The per-account second-factor lockout (#365) gates this
+        # path too: no challenge is minted while it is in force,
+        # exactly like password and Google sign-in.
+        if second_factor_locked(account):
+            log_security_event("auth.two_step_lockout", account.id, request)
+            return _fail(
+                "too many failed verification attempts - try again later"
+            )
         return _frontend_callback(
             challenge_token=issue_challenge(account.id)
         )

@@ -114,6 +114,18 @@ class Account(AbstractBaseUser, PermissionsMixin):
     two_step_enabled = models.BooleanField(default=False)
     totp_secret = models.CharField(max_length=255, blank=True, default="")
     totp_pending_secret = models.CharField(max_length=255, blank=True, default="")
+    # Second-factor brute-force and replay state (#365), maintained
+    # by apps.accounts.two_step.verify_second_factor: consecutive
+    # failed second-factor attempts and when the last one landed
+    # (stale failures decay), the lockout deadline once the failure
+    # cap is reached, and the last TOTP timestep accepted so a code
+    # cannot be replayed inside its validity window. On the account
+    # row, not the cache, so the state is shared by every worker and
+    # survives restarts and cache eviction.
+    two_step_failed_attempts = models.PositiveIntegerField(default=0)
+    two_step_last_failed_at = models.DateTimeField(null=True, blank=True)
+    two_step_locked_until = models.DateTimeField(null=True, blank=True)
+    two_step_last_used_timestep = models.BigIntegerField(null=True, blank=True)
     # Signing alerts (viewed / expiring-soon emails) are a premium
     # feature; accounts can opt out. Default on for premium accounts.
     alerts_enabled = models.BooleanField(default=True)
