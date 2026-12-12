@@ -140,7 +140,7 @@ test("second pending doc, account: the limit is keyed on email, not account", as
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log Out" }).click();
 
   await createSigningLink(page, {
     title: `E2E Limit Anon ${id}`,
