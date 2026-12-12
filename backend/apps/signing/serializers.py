@@ -233,6 +233,12 @@ class SigningSessionSerializer(serializers.ModelSerializer):
     sender_email = serializers.CharField(
         source="document.sender_email", read_only=True
     )
+    # Sender-set deadline (#266), null when none was set - distinct
+    # from expires_at, which always carries the default link window.
+    # The ceremony shows "Please sign by <date>" only when set.
+    signing_deadline = serializers.DateTimeField(
+        source="document.signing_deadline", read_only=True
+    )
 
     class Meta:
         model = SigningSession
@@ -243,6 +249,7 @@ class SigningSessionSerializer(serializers.ModelSerializer):
             "document_status",
             "photo_required",
             "sender_email",
+            "signing_deadline",
             "token",
             "signer_name",
             "signer_email",
