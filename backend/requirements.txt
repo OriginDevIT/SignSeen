@@ -46,4 +46,4 @@ webencodings==0.6.1
 zopfli==0.4.3
 stripe==16.0.0
 gunicorn==23.0.0
-django-redis==6.0.0
+django-redis==7.0.0
