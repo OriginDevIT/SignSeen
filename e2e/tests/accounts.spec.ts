@@ -22,6 +22,7 @@ test("signup -> dashboard -> logout -> login, wrong password rejected", async ({
   const password = "e2e-password-1234";
 
   await page.goto("/signup");
+  await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -51,6 +52,7 @@ test("password reset: request -> Mailpit link -> new password -> login", async (
   const newPassword = "e2e-password-5678";
 
   await page.goto("/signup");
+  await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill(oldPassword);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -94,6 +96,7 @@ test("dashboard: logged-in send appears pending, sender email prefilled", async 
   const id = runId();
   const email = `e2e-dash-${id}@example.com`;
   await page.goto("/signup");
+  await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill("e2e-password-1234");
   await page.getByRole("button", { name: "Create account" }).click();

@@ -8,7 +8,7 @@ import GoogleSignIn from "../../components/GoogleSignIn";
 import PasswordInput from "../../components/PasswordInput";
 
 const card: React.CSSProperties = {
-  maxWidth: "24rem",
+  maxWidth: "36rem",
   margin: "4rem auto",
   padding: "2rem",
   display: "flex",
@@ -50,8 +50,8 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // Free is the default; annual is the default premium plan.
-  const [plan, setPlan] = useState<"free" | "monthly" | "annual">("free");
+  // Annual premium is the default selection.
+  const [plan, setPlan] = useState<"free" | "monthly" | "annual">("annual");
 
   // Arriving from a signing done screen ("Create a free account" after
   // leaving an email at completion): pre-fill that email so the new
@@ -95,10 +95,55 @@ export default function SignupPage() {
       <main style={card}>
       <h1 style={{ margin: 0 }}>Create an account</h1>
       <p style={{ opacity: 0.6, margin: 0 }}>
-        Keep a library of your documents with their status. Same free limits
-        (one document pending at a time, 100 MB storage); premium removes the
-        watermark and raises the limits.
+        Keep a library of your documents with their status.
       </p>
+      <div
+        style={{
+          display: "flex",
+          gap: "0.9rem",
+          flexWrap: "wrap",
+          alignItems: "stretch",
+        }}
+      >
+        <section
+          aria-label="Free plan"
+          style={{
+            flex: "1 1 13rem",
+            border: "1px solid #ccc",
+            borderRadius: "0.375rem",
+            padding: "0.9rem",
+          }}
+        >
+          <h2 style={{ margin: "0 0 0.5rem", fontSize: "1.05rem" }}>Free</h2>
+          <ul style={{ margin: 0, paddingLeft: "1.1rem", lineHeight: 1.55 }}>
+            <li>1 document pending at a time</li>
+            <li>2 signers per document (the second signer is you)</li>
+            <li>100 MB storage</li>
+            <li>3 drafts</li>
+            <li>Attribution mark on signed documents</li>
+          </ul>
+        </section>
+        <section
+          aria-label="Premium plan"
+          style={{
+            flex: "1 1 13rem",
+            border: "1px solid #2563eb",
+            borderRadius: "0.375rem",
+            padding: "0.9rem",
+          }}
+        >
+          <h2 style={{ margin: "0 0 0.5rem", fontSize: "1.05rem" }}>Premium</h2>
+          <ul style={{ margin: 0, paddingLeft: "1.1rem", lineHeight: 1.55 }}>
+            <li>20 signers per document, sequential or parallel</li>
+            <li>5 GB storage</li>
+            <li>10 drafts</li>
+            <li>Photo-required signing</li>
+            <li>Custom branding</li>
+            <li>Signing alerts and tracking</li>
+            <li>No attribution mark</li>
+          </ul>
+        </section>
+      </div>
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
         <input
           type="email"
@@ -146,8 +191,7 @@ export default function SignupPage() {
               checked={plan === "free"}
               onChange={() => setPlan("free")}
             />
-            Free - no monthly limit, one document pending at a time, 100 MB
-            storage
+            Free
           </label>
           <label style={{ display: "flex", gap: "0.5rem", cursor: "pointer" }}>
             <input
@@ -156,9 +200,7 @@ export default function SignupPage() {
               checked={plan === "annual"}
               onChange={() => setPlan("annual")}
             />
-            Premium - $50/yr - 20 signers per document, 5 GB storage,
-            sequential signing, photo-required, custom branding, signing
-            alerts
+            Premium - $50/year (16.67% discount)
           </label>
           <label style={{ display: "flex", gap: "0.5rem", cursor: "pointer" }}>
             <input
@@ -167,9 +209,7 @@ export default function SignupPage() {
               checked={plan === "monthly"}
               onChange={() => setPlan("monthly")}
             />
-            Premium - $5/mo - 20 signers per document, 5 GB storage,
-            sequential signing, photo-required, custom branding, signing
-            alerts
+            Premium - $5/month
           </label>
         </fieldset>
         <button type="submit" disabled={busy} style={button}>
