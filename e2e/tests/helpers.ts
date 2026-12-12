@@ -24,6 +24,8 @@ export async function createSigningLink(
     signerEmail: string;
     /** Sender option (#73): require a witness photo (premium senders). */
     photoRequired?: boolean;
+    /** Upload this file instead of the sample PDF. */
+    file?: ReturnType<typeof samplePdf>;
   },
 ): Promise<{ signingUrl: string; token: string }> {
   await page.goto("/send");
@@ -35,7 +37,9 @@ export async function createSigningLink(
       .getByRole("checkbox", { name: /Require a witness photo/ })
       .check();
   }
-  await page.locator('input[type="file"]').setInputFiles(samplePdf());
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(opts.file ?? samplePdf());
   await page.getByRole("button", { name: "Continue to place fields" }).click();
   await expect(page.getByText(/Step 2 of 3/)).toBeVisible();
   await page
