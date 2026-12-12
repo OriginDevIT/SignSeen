@@ -917,63 +917,121 @@ def _sender_verification_required_error(doc):
     )
 
 
+def _cache_increment(key, timeout) -> int:
+    """Atomically increment a cache counter, starting it at 1 with
+    the given window when absent, and return the new count.
+
+    incr is atomic on the Redis and local-memory backends; the add
+    fallback covers the first request in a window without the
+    get-then-set race where parallel first requests each write 1.
+    A key expiring between the failed incr and the add is retried.
+    """
+    for _ in range(3):
+        try:
+            return cache.incr(key)
+        except ValueError:
+            if cache.add(key, 1, timeout=timeout):
+                return 1
+    return cache.incr(key)
+
+
+def _cache_decrement(key) -> None:
+    """Best-effort release of one _cache_increment slot."""
+    try:
+        cache.decr(key)
+    except ValueError:
+        pass
+
+
+def _consume_sender_verification_request(keys, limit, window) -> bool:
+    """Take one request-limiter slot under every key, or none.
+
+    Counts are incremented atomically up front; if any key is over
+    the limit, every slot taken is released again, so a rejected
+    request consumes nothing - the same accounting as the previous
+    check-then-count limiter, without its read-then-write race.
+    """
+    taken = []
+    for key in keys:
+        taken.append(key)
+        if _cache_increment(key, window) > limit:
+            for taken_key in taken:
+                _cache_decrement(taken_key)
+            return False
+    return True
+
+
 @api_view(["POST"])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 @authentication_classes([OptionalTokenAuthentication])
 def request_sender_verification(request, doc_id):
     """Email a confirmation code to the draft's sender address
     (#370). Draft-editor only, rate-limited per document and per
-    client address. An already-verified sender answers success
-    without sending, so the client can call it unconditionally."""
+    sender address. An already-verified sender answers success
+    without sending, so the client can call it unconditionally.
+
+    The document row is re-read under select_for_update inside a
+    transaction - the two-step verification pattern - so code
+    issuance serialises with confirm attempts against the same
+    draft: a concurrent request cannot reset the attempt counter
+    mid-confirm, and a confirm that just succeeded is seen here
+    instead of minting a code for a verified sender. The email is
+    sent after the transaction commits, so the row lock is never
+    held across the mail send."""
     doc = get_object_or_404(Document, pk=doc_id)
     if not _is_draft_editor(request, doc):
         return _error("only the sender can confirm this draft", 403)
-    if doc.status != Document.Status.DRAFT:
-        return _error("only a draft can be confirmed", 409)
     account = request.user if request.user.is_authenticated else None
-    if _sender_identity_verified(doc, account):
-        return Response({"status": "sender email already verified"})
     window = settings.SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS
     limit = settings.SENDER_VERIFICATION_REQUEST_MAX
-    # Per document and per sender address. No per-client-address
-    # cap: shared egress (office NAT, test stacks) would throttle
-    # unrelated senders, and the address cap already bounds mail
-    # sent to any one inbox.
-    keys = [
-        f"sender-verify-request:doc:{doc.id}",
-        f"sender-verify-request:email:{doc.sender_email.strip().lower()}",
-    ]
-    counts = [cache.get(key, 0) for key in keys]
-    if any(count >= limit for count in counts):
-        return _error(
-            "too many confirmation codes requested - try again later",
-            429,
-        )
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    doc.sender_verification_code_hash = _sender_verification_code_hash(
-        doc, code
-    )
-    doc.sender_verification_expires_at = timezone.now() + timedelta(
-        seconds=settings.SENDER_VERIFICATION_CODE_TTL_SECONDS
-    )
-    doc.sender_verification_attempts = 0
-    doc.save(
-        update_fields=[
-            "sender_verification_code_hash",
-            "sender_verification_expires_at",
-            "sender_verification_attempts",
-            "updated_at",
+    with transaction.atomic():
+        doc = Document.objects.select_for_update().get(pk=doc_id)
+        if not _is_draft_editor(request, doc):
+            return _error("only the sender can confirm this draft", 403)
+        if doc.status != Document.Status.DRAFT:
+            return _error("only a draft can be confirmed", 409)
+        if _sender_identity_verified(doc, account):
+            return Response({"status": "sender email already verified"})
+        # Per document and per sender address. No per-client-address
+        # cap: shared egress (office NAT, test stacks) would throttle
+        # unrelated senders, and the address cap already bounds mail
+        # sent to any one inbox.
+        keys = [
+            f"sender-verify-request:doc:{doc.id}",
+            "sender-verify-request:email:"
+            f"{doc.sender_email.strip().lower()}",
         ]
-    )
+        if not _consume_sender_verification_request(keys, limit, window):
+            return _error(
+                "too many confirmation codes requested - try again later",
+                429,
+            )
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        doc.sender_verification_code_hash = _sender_verification_code_hash(
+            doc, code
+        )
+        doc.sender_verification_expires_at = timezone.now() + timedelta(
+            seconds=settings.SENDER_VERIFICATION_CODE_TTL_SECONDS
+        )
+        doc.sender_verification_attempts = 0
+        doc.save(
+            update_fields=[
+                "sender_verification_code_hash",
+                "sender_verification_expires_at",
+                "sender_verification_attempts",
+                "updated_at",
+            ]
+        )
     try:
         send_sender_verification_code(doc, code)
     except Exception:
         log.exception("sender verification email failed")
+        # A code that never reached the inbox consumes no quota.
+        for key in keys:
+            _cache_decrement(key)
         return _error(
             "could not email the confirmation code - try again", 502
         )
-    for key, count in zip(keys, counts):
-        cache.set(key, count + 1, timeout=window)
     return Response(
         {
             "status": "confirmation code sent",
@@ -988,58 +1046,68 @@ def request_sender_verification(request, doc_id):
 def confirm_sender_verification(request, doc_id):
     """Confirm the emailed code (#370): single-purpose, expiring,
     attempt-capped, and cleared on success so it cannot be reused.
-    Wrong, expired, and missing codes answer the same error."""
+    Wrong, expired, and missing codes answer the same error.
+
+    The document row is re-read under select_for_update inside a
+    transaction - the two-step verification pattern - and the whole
+    check-and-increment runs inside the lock, so parallel guesses
+    serialise: each one sees the counter the previous guess left,
+    and the attempt cap bounds the guesses actually checked."""
     doc = get_object_or_404(Document, pk=doc_id)
     if not _is_draft_editor(request, doc):
         return _error("only the sender can confirm this draft", 403)
-    if doc.status != Document.Status.DRAFT:
-        return _error("only a draft can be confirmed", 409)
     account = request.user if request.user.is_authenticated else None
-    if _sender_identity_verified(doc, account):
-        return Response({"status": "sender email verified"})
     code = str(request.data.get("code") or "").strip()
     invalid = _error("invalid or expired confirmation code")
-    if (
-        not code
-        or not doc.sender_verification_code_hash
-        or doc.sender_verification_expires_at is None
-        or timezone.now() >= doc.sender_verification_expires_at
-        or doc.sender_verification_attempts
-        >= settings.SENDER_VERIFICATION_MAX_ATTEMPTS
-    ):
-        return invalid
-    if not secrets.compare_digest(
-        _sender_verification_code_hash(doc, code),
-        doc.sender_verification_code_hash,
-    ):
-        doc.sender_verification_attempts += 1
-        fields = ["sender_verification_attempts", "updated_at"]
+    with transaction.atomic():
+        doc = Document.objects.select_for_update().get(pk=doc_id)
+        if not _is_draft_editor(request, doc):
+            return _error("only the sender can confirm this draft", 403)
+        if doc.status != Document.Status.DRAFT:
+            return _error("only a draft can be confirmed", 409)
+        if _sender_identity_verified(doc, account):
+            return Response({"status": "sender email verified"})
         if (
-            doc.sender_verification_attempts
+            not code
+            or not doc.sender_verification_code_hash
+            or doc.sender_verification_expires_at is None
+            or timezone.now() >= doc.sender_verification_expires_at
+            or doc.sender_verification_attempts
             >= settings.SENDER_VERIFICATION_MAX_ATTEMPTS
         ):
-            # Burn the code: further guesses need a fresh request.
-            doc.sender_verification_code_hash = ""
-            doc.sender_verification_expires_at = None
-            fields += [
+            return invalid
+        if not secrets.compare_digest(
+            _sender_verification_code_hash(doc, code),
+            doc.sender_verification_code_hash,
+        ):
+            doc.sender_verification_attempts += 1
+            fields = ["sender_verification_attempts", "updated_at"]
+            if (
+                doc.sender_verification_attempts
+                >= settings.SENDER_VERIFICATION_MAX_ATTEMPTS
+            ):
+                # Burn the code: further guesses need a fresh request.
+                doc.sender_verification_code_hash = ""
+                doc.sender_verification_expires_at = None
+                fields += [
+                    "sender_verification_code_hash",
+                    "sender_verification_expires_at",
+                ]
+            doc.save(update_fields=fields)
+            return invalid
+        doc.sender_email_verified_at = timezone.now()
+        doc.sender_verification_code_hash = ""
+        doc.sender_verification_expires_at = None
+        doc.sender_verification_attempts = 0
+        doc.save(
+            update_fields=[
+                "sender_email_verified_at",
                 "sender_verification_code_hash",
                 "sender_verification_expires_at",
+                "sender_verification_attempts",
+                "updated_at",
             ]
-        doc.save(update_fields=fields)
-        return invalid
-    doc.sender_email_verified_at = timezone.now()
-    doc.sender_verification_code_hash = ""
-    doc.sender_verification_expires_at = None
-    doc.sender_verification_attempts = 0
-    doc.save(
-        update_fields=[
-            "sender_email_verified_at",
-            "sender_verification_code_hash",
-            "sender_verification_expires_at",
-            "sender_verification_attempts",
-            "updated_at",
-        ]
-    )
+        )
     return Response({"status": "sender email verified"})
 
 
