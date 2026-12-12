@@ -128,6 +128,17 @@ if _env_flag("DJANGO_BEHIND_TLS_PROXY", False):
 # key on the proxy peer address and all clients share one bucket.
 # Blank means off, like _env_flag above.
 TRUST_CF_CONNECTING_IP = _env_flag("TRUST_CF_CONNECTING_IP", False)
+# Honour a single-value X-Forwarded-For only when the operator states
+# that the proxy in front of the API overwrites the header instead of
+# appending to a client-supplied chain (#360). The bundled Caddyfile
+# overwrites it, so the bundled compose overlays set
+# TRUST_PROXY_FORWARDED_FOR=1; without it, a deployment without
+# Cloudflare keys its rate limits on the Caddy container address and
+# all clients share one bucket. Code default off: an API reachable
+# directly, or behind an appending proxy, must never trust the
+# header. CF-Connecting-IP takes precedence when both flags are on
+# (see apps.core.client_ip). Blank means off, like _env_flag above.
+TRUST_PROXY_FORWARDED_FOR = _env_flag("TRUST_PROXY_FORWARDED_FOR", False)
 # Secure cookies default ON when DEBUG is off; override explicitly
 # for an http-only deployment.
 SESSION_COOKIE_SECURE = _env_flag("DJANGO_SECURE_COOKIES", not DEBUG)

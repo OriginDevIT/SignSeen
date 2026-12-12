@@ -2978,6 +2978,32 @@ def test_verify_rate_limit_uses_cf_connecting_ip():
 
 
 @pytest.mark.django_db
+@override_settings(
+    TRUST_CF_CONNECTING_IP=False, TRUST_PROXY_FORWARDED_FOR=True
+)
+def test_verify_rate_limit_uses_forwarded_for():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    signed = _sealed_pdf_bytes(doc_id)
+
+    # Behind the overwriting proxy every request shares the proxy
+    # peer address; the single forwarded value names the client,
+    # so the limiter is per client instead of site-wide (#360).
+    first = _verify(
+        client, signed, ip="10.1.0.27", HTTP_X_FORWARDED_FOR="203.0.113.5"
+    )
+    assert first.status_code == 200
+    second = _verify(
+        client, signed, ip="10.1.0.27", HTTP_X_FORWARDED_FOR="203.0.113.5"
+    )
+    assert second.status_code == 429
+    third = _verify(
+        client, signed, ip="10.1.0.27", HTTP_X_FORWARDED_FOR="198.51.100.9"
+    )
+    assert third.status_code == 200
+
+
+@pytest.mark.django_db
 @override_settings(TRUST_CF_CONNECTING_IP=True)
 def test_verify_rate_limit_key_is_capped():
     client = APIClient()

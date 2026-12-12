@@ -76,7 +76,45 @@ def test_login_throttle_ignores_forged_cf_connecting_ip_when_untrusted():
 
 
 @pytest.mark.django_db
-@override_settings(LOGIN_MAX_FAILED_ATTEMPTS=3)
+@override_settings(
+    LOGIN_MAX_FAILED_ATTEMPTS=3,
+    TRUST_CF_CONNECTING_IP=False,
+    TRUST_PROXY_FORWARDED_FOR=True,
+)
+def test_login_throttle_buckets_by_forwarded_for():
+    Account.objects.create_user(
+        email="victim@example.com", password="correct-horse-9"
+    )
+    client = APIClient()
+    # Failures from one client address behind the overwriting
+    # proxy (same peer address for every request)...
+    for _ in range(3):
+        assert _login(
+            client,
+            REMOTE_ADDR="10.0.0.1",
+            HTTP_X_FORWARDED_FOR="203.0.113.5",
+        ).status_code == 401
+    assert _login(
+        client,
+        password="correct-horse-9",
+        REMOTE_ADDR="10.0.0.1",
+        HTTP_X_FORWARDED_FOR="203.0.113.5",
+    ).status_code == 429
+    # ...do not lock out a different client address on the same
+    # proxy, so the shared proxy peer address no longer makes the
+    # lockout site-wide (#360).
+    assert _login(
+        client,
+        password="correct-horse-9",
+        REMOTE_ADDR="10.0.0.1",
+        HTTP_X_FORWARDED_FOR="198.51.100.9",
+    ).status_code == 200
+
+
+@pytest.mark.django_db
+@override_settings(
+    LOGIN_MAX_FAILED_ATTEMPTS=3, TRUST_PROXY_FORWARDED_FOR=False
+)
 def test_login_throttle_ignores_spoofed_x_forwarded_for():
     Account.objects.create_user(
         email="victim@example.com", password="longpassword1"

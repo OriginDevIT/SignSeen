@@ -229,11 +229,15 @@ both ways, and the difference is which client address the API sees:
 
 - **Without Cloudflare** (DNS points straight at the host): Caddy
   terminates TLS itself, as in section 3. For `/api/*` requests
-  Caddy sets `X-Forwarded-For` to the direct peer address, which is
-  the client address. Leave `TRUST_CF_CONNECTING_IP` unset (the
-  default is off): the API ignores any `CF-Connecting-IP` header a
-  client sends, so a forged header cannot choose a rate-limit
-  bucket.
+  Caddy overwrites `X-Forwarded-For` with the direct peer address,
+  which is the client address. The bundled compose overlays set
+  `TRUST_PROXY_FORWARDED_FOR=1` by default, so the API honours that
+  single overwritten value and each client gets its own rate-limit
+  bucket. Leave `TRUST_CF_CONNECTING_IP` unset (the default is
+  off): the API ignores any `CF-Connecting-IP` header a client
+  sends, including the copy Caddy places in `X-Forwarded-For` when
+  the header is present, so a forged header cannot choose a
+  rate-limit bucket.
 - **With Cloudflare** (DNS proxied through Cloudflare): Cloudflare
   overwrites `CF-Connecting-IP` with the real client address, and
   Caddy copies that value into `X-Forwarded-For` for `/api/*`
@@ -243,22 +247,45 @@ both ways, and the difference is which client address the API sees:
   Cloudflare-to-origin leg stays encrypted and certificate-checked.
   Without the flag, a Cloudflare deployment's rate limits key on
   the proxy peer address and all clients share one bucket per
-  limiter.
+  limiter: the forwarded-for value Caddy copied from
+  `CF-Connecting-IP` is not trusted while the Cloudflare flag is
+  off, because the API cannot tell a Cloudflare-set header from a
+  forged one. When both flags are on, `CF-Connecting-IP` takes
+  precedence over `X-Forwarded-For`: it is written directly by the
+  Cloudflare edge, while an intermediate proxy may have rewritten
+  `X-Forwarded-For` to its own peer address.
 
 How the API uses client addresses: every rate limiter - login
 failures, signup, password reset, email verification resend, and
 the public verification limiter - resolves the client address
-through one helper (`backend/apps/core/client_ip.py`). It returns
-`CF-Connecting-IP` only when `TRUST_CF_CONNECTING_IP=1`; otherwise
-it returns the peer address of the connection the API receives.
-Behind Caddy that peer address is the Caddy container, so a
-deployment without Cloudflare (or a Cloudflare deployment that
-forgot the flag) shares one bucket across clients for the
-address-keyed part of each limit; the per-email caps still apply
-per account. It never trusts `X-Forwarded-For`, which a client can
-seed.
+through one helper (`backend/apps/core/client_ip.py`), in this
+order: `CF-Connecting-IP` when `TRUST_CF_CONNECTING_IP=1`, then
+`X-Forwarded-For` when `TRUST_PROXY_FORWARDED_FOR=1` and the value
+parses as exactly one IP address, then the peer address of the
+connection the API receives. A multi-value `X-Forwarded-For` chain
+or an unparsable value falls back to the peer address, because a
+chain means an appending proxy rather than the single overwritten
+value the flag attests to. Behind Caddy the peer address is the
+Caddy container, so a deployment with both flags off shares one
+bucket across clients for the address-keyed part of each limit;
+the per-email caps still apply per account. The code default for
+both flags is off. The bundled compose overlays turn
+`TRUST_PROXY_FORWARDED_FOR` on because the bundled Caddy proxy
+always overwrites the header; set `TRUST_PROXY_FORWARDED_FOR=0`
+in `.env.prod` (or `.env.staging`) to turn it back off. The base
+compose file has no proxy in front of the API and does not set
+the flag.
 
-Trust boundary: `CF-Connecting-IP` is only meaningful when the
+Trust boundary: `TRUST_PROXY_FORWARDED_FOR=1` is only safe when
+every request reaches the API through a proxy that overwrites
+`X-Forwarded-For`. Never enable it when clients can reach the API
+directly (for example a published API port with no proxy in front,
+or a proxy that appends to the header instead of replacing it):
+a client-supplied value would then choose its own rate-limit
+bucket. In the bundled stack, keep the API port unreachable from
+outside the host so Caddy is the only way in.
+
+`CF-Connecting-IP` is only meaningful when the
 origin accepts traffic solely through Cloudflare. If the host is
 also reachable directly, any client can bypass Cloudflare, send a
 forged `CF-Connecting-IP` header, and choose its own rate-limit
@@ -289,6 +316,7 @@ likely to change appear in `.env.prod.example` and
 | `DJANGO_ALLOWED_HOSTS` | `*` | Comma-separated hostnames. The wildcard is refused with `DJANGO_DEBUG=0`. |
 | `DJANGO_BEHIND_TLS_PROXY` | `0` | Set to `1` behind a TLS-terminating proxy so `X-Forwarded-Proto` is trusted. |
 | `TRUST_CF_CONNECTING_IP` | `0` | Honour `CF-Connecting-IP` for rate limiting. See section 8. |
+| `TRUST_PROXY_FORWARDED_FOR` | `0` (the bundled compose overlays set `1`) | Honour a single-value `X-Forwarded-For` for rate limiting, only behind a proxy that overwrites the header. See section 8. |
 | `DJANGO_SECURE_COOKIES` | on when `DJANGO_DEBUG=0` | Secure session/CSRF cookies. Set to `0` only for an http-only deployment. |
 | `DJANGO_SECURE_SSL_REDIRECT` | on when `DJANGO_DEBUG=0` | Redirect HTTP to HTTPS. Set to `0` only for an http-only deployment. |
 | `DJANGO_HSTS_SECONDS` | `0` with debug on, `31536000` with debug off | HSTS lifetime in seconds, subdomains included while above zero. Set to `0` for an http-only deployment. |

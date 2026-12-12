@@ -23,6 +23,14 @@ services:
       FRONTEND_URL: https://${DOMAIN}
       DJANGO_BEHIND_TLS_PROXY: "1"
       TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
+      # Caddy overwrites X-Forwarded-For with a single value for
+      # /api/* requests, so the API trusts it for rate limiting by
+      # default in this overlay; without it every client shares
+      # the Caddy container address as one rate-limit bucket.
+      # Set TRUST_PROXY_FORWARDED_FOR=0 in the env file to turn
+      # that off (for example when the API port is reachable
+      # without going through Caddy).
+      TRUST_PROXY_FORWARDED_FOR: ${TRUST_PROXY_FORWARDED_FOR:-1}
       DJANGO_HSTS_SECONDS: "31536000"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
