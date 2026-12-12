@@ -1,0 +1,56 @@
+# Dependabot version updates.
+#
+# Security updates are governed by repository settings (Dependabot
+# alerts and security updates), not by this file. This file configures
+# routine version updates only: weekly, minor and patch updates grouped
+# into one pull request per ecosystem.
+#
+# Major updates are never grouped, so each one arrives as its own pull
+# request for deliberate review. Major updates for vitest and
+# @vitest/mocker are ignored entirely: test tooling majors are upgraded
+# deliberately, together, when the test setup is revisited.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@vitest/mocker"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
