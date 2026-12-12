@@ -449,9 +449,14 @@ describe("SendPage wizard (#89)", () => {
     await waitFor(() =>
       expect(screen.getByText(/Confirm your email first/)).toBeTruthy(),
     );
-    expect(
-      screen.getByRole("button", { name: "Send document" }),
-    ).toHaveProperty("disabled", true);
+    const sendButton = screen.getByRole("button", {
+      name: "Send document",
+    }) as HTMLButtonElement;
+    expect(sendButton).toHaveProperty("disabled", true);
+    // The disabled state must also look disabled (#408): reduced
+    // opacity and a not-allowed cursor while verification is pending.
+    expect(sendButton.style.opacity).toBe("0.5");
+    expect(sendButton.style.cursor).toBe("not-allowed");
     fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
     await waitFor(() =>
       expect(screen.getByPlaceholderText("6-digit code")).toBeTruthy(),
@@ -468,6 +473,10 @@ describe("SendPage wizard (#89)", () => {
       "123456",
       "tok-1",
     );
+    // Once verified, the button is enabled with its normal styling.
+    expect(sendButton).toHaveProperty("disabled", false);
+    expect(sendButton.style.opacity).toBe("1");
+    expect(sendButton.style.cursor).toBe("pointer");
     fireEvent.click(screen.getByRole("button", { name: "Send document" }));
     await waitFor(() =>
       expect(screen.getByText("Ready to sign")).toBeTruthy(),
