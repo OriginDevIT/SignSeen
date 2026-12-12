@@ -83,3 +83,9 @@ Repository content is about the code:
 
 Vulnerabilities are reported through the channel in
 [SECURITY.md](SECURITY.md), not through public issues.
+
+## Support
+
+Code is not the only contribution. Voluntary financial support for
+development, hosting, and maintenance is linked from the Sponsor
+button on the repository and the Support section of the README.

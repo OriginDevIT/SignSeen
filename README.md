@@ -8,6 +8,16 @@ server-side timestamp, device session evidence, and an optional photo of the
 signer. ESIGN/UETA-compliant. No accounts for signers, no per-envelope fees,
 no certificates to install.
 
+## Why
+
+SignSeen was built to replace commercial options such as DocuSign or
+Adobe Sign. A QR code puts the signing on the signer's phone, where
+they draw a real manual signature every time instead of typing a name
+into a script font. And if the phone is already
+in hand, a witness photo adds human confidence that a real person was
+there - legal validity rests on ESIGN/UETA, but the photo is evidence a
+typed name never provides.
+
 ## Status
 
 Feature-complete and in pre-launch hardening: accounts, freemium tiers
@@ -276,6 +286,15 @@ npm run dev
 Pull requests welcome. Development setup, running tests, and the
 issue and pull-request process are in [CONTRIBUTING.md](CONTRIBUTING.md).
 CI runs the backend and frontend test suites on every PR.
+
+## Support
+
+SignSeen is free and open source. Voluntary support for development,
+hosting, and maintenance is welcome through the Sponsor button on this
+repository or directly at
+[buy.stripe.com](https://buy.stripe.com/eVqcMY3gyalZ8CF1C79MY00) -
+choose any amount. Contributions are voluntary support for the project,
+not tax-deductible charitable donations.
 
 ## License
 
