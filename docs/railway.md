@@ -250,12 +250,14 @@ the service Console tab in the dashboard.
   in front of the deployment (with the origin not reachable
   around it) and setting `TRUST_CF_CONNECTING_IP=1` is the
   current way to get per-client buckets.
-- **No framing headers on purpose.** The web app is deliberately
-  served without `X-Frame-Options` / `frame-ancestors` restrictions:
-  embedded signing ([docs/embedded-signing.md](embedded-signing.md))
-  presents the signing ceremony inside a host application's iframe,
-  and a framing ban would break it. The API keeps `X-Frame-Options:
-  DENY`.
+- **Framing denied except for the embed route.** Every page is
+  served with `X-Frame-Options: DENY` and a CSP
+  `frame-ancestors 'none'`, except `/embed/*`, which has no
+  `X-Frame-Options` and a CSP `frame-ancestors` allowing https
+  parents (plus http localhost for development), so embedded
+  signing ([docs/embedded-signing.md](embedded-signing.md)) keeps
+  working inside a host application's iframe. The API also keeps
+  `X-Frame-Options: DENY`.
 - **Private networking is open inside the project.** Any service in
   the same Railway project can reach the API port over the private
   network without going through the edge. Keep untrusted workloads

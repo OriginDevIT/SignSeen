@@ -64,7 +64,21 @@ info:
     failures retry with backoff and are logged per endpoint.
     Endpoint management uses the web login, like API keys.
 
-    Errors always have the shape `{"error": "message"}`. A failed or
+    Sender identity must be proven before a draft can be sent: a
+    verified account sending as its own email is already proven, and
+    everyone else confirms control of the sender address with a code
+    emailed to it. Until then, sending answers 403 with code
+    `sender_verification_required`. The confirmation endpoints
+    (Sender verification below) are web endpoints, not public API
+    endpoints: they accept a web login token (or an anonymous
+    draft's draft token), never an API key. An API-only user whose
+    account email is unverified must therefore verify the account
+    email in the web app first - an API key alone cannot request or
+    confirm a sender-verification code.
+
+    Errors have the shape `{"error": "message"}`, except the 403
+    `sender_verification_required` response, which also carries
+    `code` and `sender_email` fields. A failed or
     revoked key answers 401 with the generic message `invalid API
     key` - no account detail ever leaks through authentication.
     Versioning: the path carries the version (`/api/v1/`). Breaking
@@ -77,6 +91,12 @@ servers:
 tags:
   - name: Documents
     description: Document lifecycle through the public API.
+  - name: Sender verification
+    description: >-
+      Sender identity confirmation for a draft. These are web
+      endpoints under /api/documents/, outside the /api/v1/ version
+      prefix: they accept a web login token (or an anonymous draft's
+      draft token), never an API key.
   - name: API keys
     description: >-
       Key management. These endpoints use the account's web login
@@ -251,7 +271,15 @@ paths:
         the signer back. A 409 means the document is not a draft
         (only a draft can be sent), the free-tier limit of 1 pending
         document is already reached, or the signing deadline has
-        already passed.
+        already passed. A 403 with code
+        `sender_verification_required` means the sender identity is
+        not proven yet: the account email is unverified (through
+        this API the sender email is the account email) and the
+        draft has not been confirmed with an emailed code. No
+        sessions are created and no signer email is sent; the draft
+        stays a draft. The confirmation endpoints do not accept API
+        keys, so verify the account email in the web app first, then
+        send again.
       parameters:
         - $ref: "#/components/parameters/DocId"
       responses:
@@ -273,6 +301,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/SenderVerificationRequired"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -359,6 +389,148 @@ paths:
                 $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/documents/{doc_id}/sender-verification/:
+    post:
+      tags: [Sender verification]
+      summary: Request a sender confirmation code
+      description: >-
+        Emails a 6-digit confirmation code to the draft's sender
+        address. Draft-editor only: the authenticated owner with a
+        web login token, or the holder of an anonymous draft's draft
+        token (`X-Draft-Token` header or `draft_token` query
+        parameter). API keys do not authenticate this endpoint - an
+        API-only user whose account email is unverified must verify
+        the account email in the web app first. An already-verified
+        sender answers success without sending a code, so the client
+        can call this unconditionally. Code requests are capped per
+        document and per sender address (5 per hour by default); a
+        capped request answers 429. No request body fields.
+      security:
+        - WebAuth: []
+        - DraftTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: >-
+            Confirmation code sent, or the sender email was already
+            verified (that answer carries no sender_email field).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [confirmation code sent, sender email already verified]
+                  sender_email:
+                    type: string
+                    format: email
+        "403":
+          description: The caller is not the draft editor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: only the sender can confirm this draft
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
+        "409":
+          description: Only a draft can be confirmed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: only a draft can be confirmed
+        "429":
+          description: Too many confirmation codes requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: too many confirmation codes requested - try again later
+        "502":
+          description: The confirmation code email could not be sent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: could not email the confirmation code - try again
+  /api/documents/{doc_id}/sender-verification/confirm/:
+    post:
+      tags: [Sender verification]
+      summary: Confirm a sender confirmation code
+      description: >-
+        Confirms the emailed code for this draft. Draft-editor only,
+        with the same web login token or draft token authentication
+        as the request endpoint; API keys do not authenticate this
+        endpoint. The code is bound to this document and sender
+        address, expires after 15 minutes by default, and is burned
+        after 5 wrong guesses by default, so further guesses need a
+        fresh request. Wrong, expired, missing, and burned codes all
+        answer the same 400. On success the draft's sender email is
+        verified and the draft can be sent; an already-verified
+        sender answers success without checking the code.
+      security:
+        - WebAuth: []
+        - DraftTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DocId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  description: The 6-digit code emailed to the sender address.
+                  example: "123456"
+      responses:
+        "200":
+          description: Sender email verified.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [sender email verified]
+        "400":
+          description: Invalid or expired confirmation code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: invalid or expired confirmation code
+        "403":
+          description: The caller is not the draft editor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: only the sender can confirm this draft
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
+        "409":
+          description: Only a draft can be confirmed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: only a draft can be confirmed
   /api/auth/api-keys/:
     get:
       tags: [API keys]
@@ -1005,6 +1177,16 @@ components:
         expired token answers 401 and is deleted, and signing in
         again mints a fresh one. API keys never authenticate these
         endpoints, so a leaked key cannot mint more keys.
+    DraftTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Draft-Token
+      description: >-
+        The anonymous sender's draft credential, returned once when
+        an anonymous draft is created in the web flow (a draft_token
+        query parameter is also accepted). It authorizes draft-editor
+        calls for that draft only. The public API never returns it,
+        and an API key is not a substitute for it.
   parameters:
     DocId:
       name: doc_id
@@ -1056,6 +1238,42 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    SenderVerificationRequired:
+      description: >-
+        The sender identity is not proven yet: the account email is
+        unverified and the draft has not been confirmed with an
+        emailed code. No sessions are created and no signer email is
+        sent. Verify the account email in the web app first - the
+        sender-verification endpoints do not accept API keys.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code, sender_email]
+            properties:
+              error:
+                type: string
+                example: >-
+                  confirm your email address before sending - request
+                  a confirmation code and enter it to prove you
+                  control the sender address
+              code:
+                type: string
+                enum: [sender_verification_required]
+              sender_email:
+                type: string
+                format: email
+    DocumentNotFound:
+      description: No such document.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail:
+                type: string
+                example: Not found.
     RateLimited:
       description: Per-key rate limit exceeded.
       content:
