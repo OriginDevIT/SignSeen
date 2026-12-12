@@ -26,6 +26,37 @@ info:
     Rate limits apply per key: 100 requests per minute, 5000 per
     hour. A limited request answers 429 with an `error` message.
 
+    Web login session tokens (the WebAuth endpoints below: API key
+    management, webhooks, two-step, SSO completion) expire 30 days
+    after creation, absolute, with no sliding renewal
+    (AUTH_TOKEN_MAX_AGE_SECONDS in the self-hosting guide). An expired
+    token answers 401 exactly like an unknown one and is deleted;
+    signing in again mints a fresh token. API keys do not expire this
+    way; they work until revoked or rotated.
+
+    Stored files are never served from a public media path. Document
+    PDFs and evidence images are served by authorized file endpoints
+    under /api/ (outside the /api/v1/ prefix, so they are described
+    here rather than as paths): GET
+    /api/documents/{doc_id}/files/{kind}/ with kind original or
+    signed, and GET
+    /api/documents/{doc_id}/sessions/{session_id}/evidence/{kind}/
+    with kind photo or signature. A caller with file access (the
+    authenticated owner, the draft-token holder, a signer session for
+    the document, or an account that signed it) can call them
+    directly; evidence is narrower (owner, draft-token holder, or
+    that session's own signer token - another signer's token does not
+    open it). Payloads to callers with file access carry signed
+    download links (?download_token=...) scoped to one file of one
+    document (and, for evidence, one session) that expire after
+    1 hour, so a plain browser download works without headers while
+    the link stays unguessable and short-lived. An expired or
+    mismatched token, and any other unauthorized call, answers 403 -
+    including anonymous callers who know the document UUID from the
+    tracking URL. The only public stored file is a brand logo: GET
+    /api/auth/branding/{account_id}/logo/ needs no authorization,
+    because signers see the logo in the ceremony.
+
     Webhooks (docs/webhooks.md): register an endpoint URL and the
     events it receives, and every document event is delivered as a
     signed JSON payload (HMAC over payload + timestamp, so
@@ -924,8 +955,11 @@ components:
       scheme: bearer
       description: >-
         The account's web login: a DRF token
-        (`Authorization: Token ...`) or a session. Key management
-        only - API keys never authenticate these endpoints.
+        (`Authorization: Token ...`) or a session. The token expires
+        30 days after creation (absolute, no sliding renewal); an
+        expired token answers 401 and is deleted, and signing in
+        again mints a fresh one. API keys never authenticate these
+        endpoints, so a leaked key cannot mint more keys.
   parameters:
     DocId:
       name: doc_id
