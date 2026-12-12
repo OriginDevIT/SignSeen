@@ -29,6 +29,7 @@ from apps.signing.tests import (
     make_pdf_bytes,
     upload_document,
     upload_draft,
+    verify_sender,
 )
 from apps.webhooks.models import WebhookDelivery
 
@@ -59,6 +60,7 @@ def _send_with_deadline(client, deadline, reminders_enabled=None):
     if draft.status_code != 201:
         return draft
     doc_id = draft.json()["id"]
+    verify_sender(client, doc_id, draft.json().get("draft_token"))
     token = draft.json()["draft_token"]
     return client.post(
         f"/api/documents/{doc_id}/send/",

@@ -5,6 +5,7 @@ import {
   sealCeremony,
   documentIdForToken,
   apiContext,
+  confirmSenderEmail,
   recordGalleryDoc,
 } from "./helpers";
 
@@ -165,6 +166,7 @@ test("second pending doc, account: the limit is keyed on email, not account", as
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, email);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(
     page.getByText(/Free tier allows 1 document pending signature at a time/),

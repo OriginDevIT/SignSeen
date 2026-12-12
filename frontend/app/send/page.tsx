@@ -17,7 +17,9 @@ import {
   getDraftToken,
   getSendResult,
   myAccount,
+  confirmSenderVerification,
   patchDocument,
+  requestSenderVerification,
   sendDocument,
   setDraftToken,
   setSendResult,
@@ -70,6 +72,11 @@ export default function SendPage() {
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [accountEmailVerified, setAccountEmailVerified] = useState(false);
+  // Sender identity confirmation (#370) state for step 3.
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifyCodeSent, setVerifyCodeSent] = useState(false);
+  const [verifyWorking, setVerifyWorking] = useState(false);
   const [accountName, setAccountName] = useState("");
   const [isPremium, setIsPremium] = useState(false);
   // Whether the session check has settled. Until it does, the page
@@ -120,6 +127,7 @@ export default function SendPage() {
     myAccount()
       .then((account) => {
         setAccountEmail(account.email);
+        setAccountEmailVerified(account.email_verified);
         setAccountName(account.name ?? "");
         setSenderEmail(account.email);
         setIsPremium(account.is_premium);
@@ -325,6 +333,7 @@ export default function SendPage() {
           draft.id,
           {
             title: title.trim(),
+            sender_email: senderEmail.trim(),
             signing_mode: signingMode,
             photo_required: photoRequired,
             signing_deadline: deadline || "",
@@ -404,6 +413,52 @@ export default function SendPage() {
     setTitle("");
     setWorking(false);
     goStep(1);
+  };
+
+  // Sender identity proof (#370): a verified account sending as
+  // itself needs no code; everyone else confirms the sender address
+  // with an emailed code before signing links go out.
+  const needsSenderVerification =
+    !!draft &&
+    !draft.sender_email_verified &&
+    !(
+      accountEmailVerified &&
+      accountEmail !== null &&
+      draft.sender_email !== undefined &&
+      accountEmail.toLowerCase() === draft.sender_email.toLowerCase()
+    );
+
+  const requestVerifyCode = async () => {
+    if (!draft) return;
+    setError("");
+    setVerifyWorking(true);
+    try {
+      await requestSenderVerification(draft.id, getDraftToken(draft.id));
+      setVerifyCodeSent(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong.");
+    } finally {
+      setVerifyWorking(false);
+    }
+  };
+
+  const confirmVerifyCode = async () => {
+    if (!draft) return;
+    setError("");
+    setVerifyWorking(true);
+    try {
+      await confirmSenderVerification(
+        draft.id,
+        verifyCode.trim(),
+        getDraftToken(draft.id)
+      );
+      setDraft({ ...draft, sender_email_verified: true });
+      setVerifyCode("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong.");
+    } finally {
+      setVerifyWorking(false);
+    }
   };
 
   const send = async () => {
@@ -1093,10 +1148,93 @@ export default function SendPage() {
             Sending creates one signing session per signer, in the order
             above, and emails each signer their link and the document.
           </p>
+          {needsSenderVerification && (
+            <div
+              style={{
+                border: "1px solid #fde68a",
+                background: "#fffbeb",
+                borderRadius: 12,
+                padding: "1rem",
+                display: "grid",
+                gap: "0.6rem",
+              }}
+            >
+              <strong>Confirm your email first</strong>
+              <span style={{ opacity: 0.8 }}>
+                So signers know this really came from {draft.sender_email},
+                we email a confirmation code to that address. Enter it
+                here - no account needed. The code expires in 15 minutes.
+              </span>
+              {!verifyCodeSent ? (
+                <button
+                  type="button"
+                  onClick={requestVerifyCode}
+                  disabled={verifyWorking}
+                  style={{
+                    padding: "0.65rem",
+                    fontWeight: 600,
+                    color: "#fff",
+                    background: "#111827",
+                    border: "none",
+                    borderRadius: 8,
+                    cursor: verifyWorking ? "wait" : "pointer",
+                  }}
+                >
+                  {verifyWorking ? "Sending code…" : "Email me a code"}
+                </button>
+              ) : (
+                <>
+                  <label style={{ display: "grid", gap: "0.35rem" }}>
+                    Confirmation code
+                    <input
+                      value={verifyCode}
+                      onChange={(e) => setVerifyCode(e.target.value)}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="6-digit code"
+                      style={inputStyle}
+                    />
+                  </label>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={confirmVerifyCode}
+                      disabled={verifyWorking || !verifyCode.trim()}
+                      style={{
+                        padding: "0.65rem 1rem",
+                        fontWeight: 600,
+                        color: "#fff",
+                        background: "#111827",
+                        border: "none",
+                        borderRadius: 8,
+                        cursor: verifyWorking ? "wait" : "pointer",
+                      }}
+                    >
+                      {verifyWorking ? "Confirming…" : "Confirm code"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={requestVerifyCode}
+                      disabled={verifyWorking}
+                      style={{
+                        padding: "0.65rem 1rem",
+                        borderRadius: 8,
+                        border: "1px solid #d1d5db",
+                        background: "#fff",
+                        cursor: verifyWorking ? "wait" : "pointer",
+                      }}
+                    >
+                      Resend code
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={send}
-            disabled={working}
+            disabled={working || needsSenderVerification}
             style={{
               padding: "0.8rem",
               fontSize: "1.05rem",

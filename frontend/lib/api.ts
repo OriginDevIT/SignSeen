@@ -53,6 +53,9 @@ export interface DocumentInfo {
   /** Absent from the anonymous tracking payload (#318); present
    * for the owner, the draft-token holder, and dashboard lists. */
   sender_email?: string;
+  /** Sender identity proven for this draft by confirmation code
+   * (#370). A verified account sending as itself needs no code. */
+  sender_email_verified?: boolean;
   /** Signed, expiring download link for the original upload
    * (#308). Null unless the caller holds file access (owner,
    * draft-token holder, signer session, signed archive). */
@@ -431,8 +434,39 @@ export function sendDocument(
   );
 }
 
+/** Sender identity confirmation (#370): email a code to the draft's
+ * sender address, then confirm it. Required before send unless a
+ * verified account is sending as its own email. */
+export function requestSenderVerification(
+  docId: string,
+  draftToken?: string | null
+): Promise<{ status: string; sender_email?: string }> {
+  return req<{ status: string; sender_email?: string }>(
+    `/api/documents/${docId}/sender-verification/`,
+    { method: "POST", body: "{}" },
+    { draftToken: draftToken ?? undefined }
+  );
+}
+
+export function confirmSenderVerification(
+  docId: string,
+  code: string,
+  draftToken?: string | null
+): Promise<{ status: string }> {
+  return req<{ status: string }>(
+    `/api/documents/${docId}/sender-verification/confirm/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    },
+    { draftToken: draftToken ?? undefined }
+  );
+}
+
 export interface DraftPatch {
   title?: string;
+  sender_email?: string;
   signing_mode?: "sequential" | "parallel";
   photo_required?: boolean;
   signers?: SignerInput[];

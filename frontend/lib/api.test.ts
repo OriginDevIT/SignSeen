@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createApiKey,
   createDocumentFromUrl,
+  confirmSenderVerification,
   createSession,
   createWebhook,
   deleteWebhook,
@@ -11,6 +12,7 @@ import {
   listWebhookDeliveries,
   listWebhooks,
   mediaUrl,
+  requestSenderVerification,
   revokeApiKey,
   rotateApiKey,
   rotateWebhookSecret,
@@ -1546,6 +1548,36 @@ describe("ssoLoginUrl (#263)", () => {
   it("builds the backend authorization-start URL for a provider", () => {
     expect(ssoLoginUrl("prov-1")).toBe(
       "http://localhost:8000/api/auth/sso/login/?provider=prov-1"
+    );
+  });
+});
+
+describe("sender verification (#370)", () => {
+  it("requests a code with the draft token header", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ status: "confirmation code sent" })
+    );
+    await requestSenderVerification("doc-1", "draft-tok");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain("/api/documents/doc-1/sender-verification/");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("X-Draft-Token")).toBe(
+      "draft-tok"
+    );
+  });
+
+  it("confirms with the exact code wire key", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ status: "sender email verified" })
+    );
+    await confirmSenderVerification("doc-1", "123456", "draft-tok");
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toContain(
+      "/api/documents/doc-1/sender-verification/confirm/"
+    );
+    expect(JSON.parse(init?.body as string)).toEqual({ code: "123456" });
+    expect(new Headers(init?.headers).get("X-Draft-Token")).toBe(
+      "draft-tok"
     );
   });
 });

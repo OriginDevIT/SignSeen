@@ -112,6 +112,11 @@ class DocumentSerializer(serializers.ModelSerializer):
     # Everyone else gets null.
     original_file = serializers.SerializerMethodField()
     signed_file = serializers.SerializerMethodField()
+    # Sender identity proof for this draft (#370): the confirmation
+    # code was entered. A verified account sending as itself needs
+    # no code, so the client combines this with the account state.
+    # The code hash never serializes.
+    sender_email_verified = serializers.SerializerMethodField()
     # The draft token (#89) is a credential: it is exposed only when
     # the view sets show_draft_token in the serializer context (draft
     # creation, or a detail read by the owner / token holder). List
@@ -129,6 +134,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "source_url",
             "original_filename",
             "sender_email",
+            "sender_email_verified",
             "original_file",
             "signed_file",
             "signing_mode",
@@ -156,6 +162,9 @@ class DocumentSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = getattr(request, "user", None) if request is not None else None
         return user_has_file_access(user, obj)
+
+    def get_sender_email_verified(self, obj) -> bool:
+        return obj.sender_email_verified_at is not None
 
     def get_original_file(self, obj) -> str | None:
         if not obj.original_file or not self._has_file_access(obj):

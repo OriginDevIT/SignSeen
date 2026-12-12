@@ -20,11 +20,13 @@ if (typeof window.PointerEvent === "undefined") {
 
 import SendPage from "./page";
 import {
+  confirmSenderVerification,
   discardDraft,
   getAuthToken,
   getDocument,
   getDocumentFields,
   myAccount,
+  requestSenderVerification,
   sendDocument,
   startCheckout,
   uploadDocument,
@@ -44,6 +46,8 @@ vi.mock("../../lib/api", async (importOriginal) => {
     sendDocument: vi.fn(),
     startCheckout: vi.fn(),
     discardDraft: vi.fn(),
+    requestSenderVerification: vi.fn(),
+    confirmSenderVerification: vi.fn(),
   };
 });
 
@@ -161,6 +165,7 @@ const DRAFT_DOC = {
   title: "Contract",
   status: "draft",
   sender_email: "sender@example.com",
+  sender_email_verified: true,
   signed_file: null,
   signing_mode: "parallel" as const,
   photo_required: false,
@@ -406,6 +411,67 @@ describe("SendPage wizard (#89)", () => {
     expect(
       screen.getByRole("link", { name: "View in dashboard" }),
     ).toBeTruthy();
+  });
+
+
+  it("unverified sender confirms by emailed code before send (#370)", async () => {
+    vi.mocked(uploadDocument).mockResolvedValue({
+      ...DRAFT_DOC,
+      sender_email_verified: false,
+    } as never);
+    vi.mocked(getDocumentFields).mockResolvedValue({
+      page_count: 1,
+      fields: [],
+    });
+    vi.mocked(requestSenderVerification).mockResolvedValue({
+      status: "confirmation code sent",
+    });
+    vi.mocked(confirmSenderVerification).mockResolvedValue({
+      status: "sender email verified",
+    });
+    vi.mocked(sendDocument).mockResolvedValue({
+      document: { ...DRAFT_DOC, status: "pending" },
+      sessions: [SENT_SESSION],
+    } as never);
+    await renderAnonymous();
+    fillStep1();
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+    await waitFor(() =>
+      expect(
+        screen.getByText("Step 2 of 3 - Place fields (optional)"),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Skip - no fields needed, continue to review/,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/Confirm your email first/)).toBeTruthy(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Send document" }),
+    ).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("6-digit code")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByPlaceholderText("6-digit code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm code" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Confirm your email first/)).toBeNull(),
+    );
+    expect(vi.mocked(confirmSenderVerification)).toHaveBeenCalledWith(
+      "draft-1",
+      "123456",
+      "tok-1",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send document" }));
+    await waitFor(() =>
+      expect(screen.getByText("Ready to sign")).toBeTruthy(),
+    );
   });
 
   it("discard draft deletes it and returns to a fresh step 1", async () => {

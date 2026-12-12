@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { samplePdf, runId } from "./fixtures";
+import { confirmSenderEmail } from "./helpers";
 
 // Issue #47: the QR code views did not adapt to a phone viewport.
 // Both QR sites are checked at a strict 360px width: no horizontal
@@ -40,7 +41,7 @@ test("QR on the /send confirmation fits a 360px phone", async ({
   await page
     .getByPlaceholder("e.g. Contractor Agreement")
     .fill(`E2E QR ${id}`);
-  await page.getByPlaceholder("you@example.com").first().fill("sender@example.com");
+  await page.getByPlaceholder("you@example.com").first().fill(`e2e-qr-sender-${id}@example.com`);
   await page.getByPlaceholder("jane@example.com").fill(`e2e-qr-signer-${id}@example.com`);
   // The confirmation's QR is the sender's own link (#250): include
   // the sender as a signer so a QR renders at all.
@@ -52,6 +53,7 @@ test("QR on the /send confirmation fits a 360px phone", async ({
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, `e2e-qr-sender-${id}@example.com`);
   await page.getByRole("button", { name: "Send document" }).click();
 
   await expect(page.getByText("Ready to sign")).toBeVisible();

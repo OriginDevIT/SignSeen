@@ -42,12 +42,37 @@ export async function createSigningLink(
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, opts.senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // The confirmation no longer shows a counterparty's link (#250):
   // the signing link reaches the signer by email only, so read it
   // from the invite in Mailpit like a real signer would.
   return signingLinkFromMail(opts.signerEmail);
+}
+
+
+// Sender identity confirmation (#370): on step 3, an unverified
+// sender confirms the sender address with the code emailed to it
+// (read from Mailpit). Verified accounts sending as themselves see
+// no panel and this is a no-op.
+export async function confirmSenderEmail(
+  page: Page,
+  senderEmail: string,
+): Promise<void> {
+  const requestButton = page.getByRole("button", { name: "Email me a code" });
+  if ((await requestButton.count()) === 0) return;
+  await requestButton.click();
+  const msg = await waitForMail(
+    `to:${senderEmail}`,
+    (m) => m.Subject.startsWith("Confirm your email to send:"),
+  );
+  const body = await mailBody(msg.ID);
+  const match = body.match(/code is: (\d{6})/);
+  expect(match).not.toBeNull();
+  await page.getByPlaceholder("6-digit code").fill(match![1]);
+  await page.getByRole("button", { name: "Confirm code" }).click();
+  await expect(requestButton).toHaveCount(0);
 }
 
 // Read a signer's invite link from Mailpit: the signing link is a

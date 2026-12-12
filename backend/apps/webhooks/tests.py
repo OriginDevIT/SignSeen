@@ -46,7 +46,7 @@ def make_pdf_bytes(text="Test document") -> bytes:
 
 
 def _make_account(email="owner@example.com"):
-    return Account.objects.create_user(email=email, password="longpassword1")
+    return Account.objects.create_user(email=email, password="longpassword1", email_verified=True)
 
 
 def _web_client(account):
