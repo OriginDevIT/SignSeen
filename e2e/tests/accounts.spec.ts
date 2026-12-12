@@ -115,6 +115,7 @@ test("dashboard: logged-in send appears pending, sender email prefilled", async 
   await page.goto("/dashboard");
   await expect(page.getByText(title)).toBeVisible();
   await expect(page.getByText("pending").first()).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText(/Storage: .* of .* MB/)).toBeVisible();
 
   // The pending document's tracking page resolves while unsigned.
@@ -200,6 +201,7 @@ test("premium branding: seeded premium account brands, seals, joins the gallery"
   await page.getByPlaceholder("Password").fill("e2e-password-123");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText("Premium plan")).toBeVisible();
 
   await page.getByPlaceholder("e.g. Acme Legal").fill(brandName);

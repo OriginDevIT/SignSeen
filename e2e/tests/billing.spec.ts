@@ -6,12 +6,12 @@ import { API_URL, createSigningLink, sealCeremony, apiContext } from "./helpers"
 // Manual test script §F: Stripe test-mode flows. The suite cannot
 // invent keys, so the two halves gate on the same variables the test
 // stack passes through (see docker-compose.test.yml):
-// - without keys: the dashboard upgrade fails cleanly with the
+// - without keys: the account-page upgrade fails cleanly with the
 //   "billing is not configured" message (this is what CI runs);
 // - with test-mode keys: hosted Checkout with the 4242 card, return
 //   to /dashboard?upgraded=1, then a locally signed
 //   checkout.session.completed event stands in for the webhook Stripe
-//   cannot deliver to localhost, and the dashboard flips to Premium.
+//   cannot deliver to localhost, and the account page flips to Premium.
 const STRIPE_KEYS =
   process.env.E2E_STRIPE_SECRET_KEY &&
   process.env.E2E_STRIPE_WEBHOOK_SECRET &&
@@ -26,12 +26,13 @@ test("billing unconfigured: upgrade fails cleanly, account stays free", async ({
   await page.getByPlaceholder("Password").fill("e2e-password-123");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText("Free plan")).toBeVisible();
   await page.getByRole("button", { name: "Premium - $50/yr" }).click();
   await expect(
     page.getByText("billing is not configured on this server"),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByText("Free plan")).toBeVisible();
 });
 
@@ -61,6 +62,7 @@ test("billing checkout: 4242 card -> return -> signed webhook -> Premium", async
   expect(loginRes.ok()).toBeTruthy();
   const accountId = (await loginRes.json()).account.id;
 
+  await page.getByRole("link", { name: "Account" }).click();
   await page.getByRole("button", { name: "Premium - $50/yr" }).click();
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 30_000 });
   // Stripe's hosted Checkout is a real form (no iframes): the
@@ -72,6 +74,7 @@ test("billing checkout: 4242 card -> return -> signed webhook -> Premium", async
   await page.waitForURL(/\/dashboard\?upgraded=1$/, { timeout: 60_000 });
   // Stripe cannot deliver webhooks to localhost, so the account is
   // still free here - that is the gap the signed event below closes.
+  await page.goto("/account");
   await expect(page.getByText("Free plan")).toBeVisible();
 
   const payload = JSON.stringify({

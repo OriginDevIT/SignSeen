@@ -8,7 +8,7 @@ replays.
 
 ## Setup
 
-Manage endpoints from the dashboard (Webhooks section) or with the
+Manage endpoints from the account page (Webhooks section) or with the
 management API, under your web login - never under an API key, so a
 leaked key cannot register an endpoint that receives your document
 events:
@@ -187,7 +187,7 @@ deployment runs on a schedule (e.g. every minute):
 * * * * * cd /app && python manage.py process_webhook_retries
 ```
 
-Every attempt is logged: the delivery log (dashboard, or
+Every attempt is logged: the delivery log (account page, or
 `GET /api/auth/webhooks/{endpoint_id}/deliveries/`) shows the
 event, the payload that was sent, the status, the attempt count,
 the next attempt time, and the last failure. The recorded failure

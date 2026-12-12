@@ -74,7 +74,7 @@ export default function SignupPage() {
       // Premium: the account now exists, so the authenticated
       // checkout endpoint can start a Stripe session for it. If
       // checkout fails here the account stays free and the sender
-      // can upgrade later from the dashboard.
+      // can upgrade later from the account page.
       try {
         window.location.href = await startCheckout(plan);
       } catch (err) {
