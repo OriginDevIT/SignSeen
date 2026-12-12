@@ -216,31 +216,43 @@ both ways, and the difference is which client address the API sees:
 - **Without Cloudflare** (DNS points straight at the host): Caddy
   terminates TLS itself, as in section 3. For `/api/*` requests
   Caddy sets `X-Forwarded-For` to the direct peer address, which is
-  the client address. No extra configuration is needed.
+  the client address. Leave `TRUST_CF_CONNECTING_IP` unset (the
+  default is off): the API ignores any `CF-Connecting-IP` header a
+  client sends, so a forged header cannot choose a rate-limit
+  bucket.
 - **With Cloudflare** (DNS proxied through Cloudflare): Cloudflare
   overwrites `CF-Connecting-IP` with the real client address, and
   Caddy copies that value into `X-Forwarded-For` for `/api/*`
-  requests. Set the Cloudflare SSL/TLS mode to Full (Strict) so the
+  requests. Set `TRUST_CF_CONNECTING_IP=1` in `.env.prod` (or
+  `.env.staging`) so the API honours the header, and set the
+  Cloudflare SSL/TLS mode to Full (Strict) so the
   Cloudflare-to-origin leg stays encrypted and certificate-checked.
+  Without the flag, a Cloudflare deployment's rate limits key on
+  the proxy peer address and all clients share one bucket per
+  limiter.
 
-How the API uses client addresses today:
-
-- The public verification rate limiter
-  (`backend/apps/signing/verify.py`) keys on `CF-Connecting-IP`
-  when present, otherwise on the peer address of the connection it
-  receives. Behind Caddy that peer address is the Caddy container,
-  so without Cloudflare all verification traffic shares one
-  rate-limit bucket. It never trusts `X-Forwarded-For`, which a
-  client can seed.
-- The login failure counter keys on email plus the peer address,
-  so the per-email throttle applies in both setups; the address
-  part distinguishes clients only when the API is reached directly.
+How the API uses client addresses: every rate limiter - login
+failures, signup, password reset, email verification resend, and
+the public verification limiter - resolves the client address
+through one helper (`backend/apps/core/client_ip.py`). It returns
+`CF-Connecting-IP` only when `TRUST_CF_CONNECTING_IP=1`; otherwise
+it returns the peer address of the connection the API receives.
+Behind Caddy that peer address is the Caddy container, so a
+deployment without Cloudflare (or a Cloudflare deployment that
+forgot the flag) shares one bucket across clients for the
+address-keyed part of each limit; the per-email caps still apply
+per account. It never trusts `X-Forwarded-For`, which a client can
+seed.
 
 Trust boundary: `CF-Connecting-IP` is only meaningful when the
 origin accepts traffic solely through Cloudflare. If the host is
-also reachable directly, any client can send a forged
-`CF-Connecting-IP` header and choose its own verification
-rate-limit bucket. In a Cloudflare deployment, restrict inbound
-80/443 at the host firewall to Cloudflare address ranges (or use
-an authenticated origin pull) so the header cannot be forged by
-bypassing Cloudflare.
+also reachable directly, any client can bypass Cloudflare, send a
+forged `CF-Connecting-IP` header, and choose its own rate-limit
+bucket even with the flag on. In a Cloudflare deployment, restrict
+inbound 80/443 at the host firewall to Cloudflare address ranges
+(or use an authenticated origin pull) so the header cannot be
+forged by bypassing Cloudflare. The Caddyfile does not strip the
+header: Caddy cannot distinguish a forged header from a
+Cloudflare-set one, and its matcher keys on the header's presence
+to rebuild `X-Forwarded-For`, so the app-level flag is the
+enforcement point.

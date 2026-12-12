@@ -103,7 +103,9 @@ Cloudflare in front: Caddy terminates TLS and sets
 `X-Forwarded-For` to the direct peer address for `/api/*`
 requests. With Cloudflare proxying DNS, Caddy instead copies
 Cloudflare's `CF-Connecting-IP` (the real client address) into
-`X-Forwarded-For`. The API-side behavior of each setup, including
+`X-Forwarded-For`, and `TRUST_CF_CONNECTING_IP=1` must be set in
+`.env.staging` for the API to honour that header for rate
+limiting (leave it unset without Cloudflare). The API-side behavior of each setup, including
 the shared verification rate-limit bucket without Cloudflare and
 the firewall requirement that makes `CF-Connecting-IP`
 trustworthy, is described in `docs/self-hosting.md`, section 8.

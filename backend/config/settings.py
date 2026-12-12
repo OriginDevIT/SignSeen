@@ -119,6 +119,15 @@ def _env_flag(name: str, default: bool) -> bool:
 # proxy set DJANGO_BEHIND_TLS_PROXY=1.
 if _env_flag("DJANGO_BEHIND_TLS_PROXY", False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# Client-address resolution for rate limiting (apps.core.client_ip,
+# #352): honour CF-Connecting-IP only when the operator states that
+# Cloudflare is in front of the deployment and overwrites the
+# header. Default off: without Cloudflare any client can forge the
+# header and choose its own rate-limit bucket. A deployment behind
+# Cloudflare must set TRUST_CF_CONNECTING_IP=1, or its rate limits
+# key on the proxy peer address and all clients share one bucket.
+# Blank means off, like _env_flag above.
+TRUST_CF_CONNECTING_IP = _env_flag("TRUST_CF_CONNECTING_IP", False)
 # Secure cookies default ON when DEBUG is off; override explicitly
 # for an http-only deployment.
 SESSION_COOKIE_SECURE = _env_flag("DJANGO_SECURE_COOKIES", not DEBUG)

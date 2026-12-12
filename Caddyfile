@@ -11,8 +11,13 @@
 	# real client IP (Cloudflare overwrites it). Without Cloudflare
 	# the header is absent and the direct peer address is the client
 	# address; an unconditional header_up from the absent header
-	# would blank X-Forwarded-For. See docs/self-hosting.md for the
-	# client-IP behavior of each setup.
+	# would blank X-Forwarded-For. The header is not stripped here:
+	# Caddy cannot distinguish a forged CF-Connecting-IP from a
+	# Cloudflare-set one, and the matcher below keys on its
+	# presence. The app honours the header only when
+	# TRUST_CF_CONNECTING_IP=1 and never trusts X-Forwarded-For, so
+	# a forged header has no effect while the flag is off. See
+	# docs/self-hosting.md for the client-IP behavior of each setup.
 	@api_cloudflare {
 		path /api/*
 		header CF-Connecting-IP *

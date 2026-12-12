@@ -2940,6 +2940,7 @@ def test_verify_rate_limit_ignores_spoofed_x_forwarded_for():
 
 
 @pytest.mark.django_db
+@override_settings(TRUST_CF_CONNECTING_IP=True)
 def test_verify_rate_limit_uses_cf_connecting_ip():
     client = APIClient()
     doc_id, _token, _response = _seal_document(client)
@@ -2962,6 +2963,7 @@ def test_verify_rate_limit_uses_cf_connecting_ip():
 
 
 @pytest.mark.django_db
+@override_settings(TRUST_CF_CONNECTING_IP=True)
 def test_verify_rate_limit_key_is_capped():
     client = APIClient()
     doc_id, _token, _response = _seal_document(client)
@@ -2982,6 +2984,25 @@ def test_verify_rate_limit_key_is_capped():
         signed,
         ip="10.1.0.23",
         HTTP_CF_CONNECTING_IP="203.0.113." + "1" * 99 + "2",
+    )
+    assert second.status_code == 429
+
+
+@pytest.mark.django_db
+@override_settings(TRUST_CF_CONNECTING_IP=False)
+def test_verify_rate_limit_ignores_forged_cf_connecting_ip_when_untrusted():
+    client = APIClient()
+    doc_id, _token, _response = _seal_document(client)
+    signed = _sealed_pdf_bytes(doc_id)
+
+    # Without Cloudflare in front, a forged header buys no fresh
+    # bucket: both requests key on the peer address (#352).
+    first = _verify(
+        client, signed, ip="10.1.0.24", HTTP_CF_CONNECTING_IP="203.0.113.5"
+    )
+    assert first.status_code == 200
+    second = _verify(
+        client, signed, ip="10.1.0.24", HTTP_CF_CONNECTING_IP="203.0.113.9"
     )
     assert second.status_code == 429
 

@@ -26,7 +26,7 @@ def _clear_cache():
 
 
 @pytest.mark.django_db
-@override_settings(LOGIN_MAX_FAILED_ATTEMPTS=3)
+@override_settings(LOGIN_MAX_FAILED_ATTEMPTS=3, TRUST_CF_CONNECTING_IP=True)
 def test_login_throttle_buckets_by_cf_connecting_ip():
     Account.objects.create_user(
         email="victim@example.com", password="longpassword1"
@@ -50,6 +50,29 @@ def test_login_throttle_buckets_by_cf_connecting_ip():
         REMOTE_ADDR="10.0.0.1",
         HTTP_CF_CONNECTING_IP="5.6.7.8",
     ).status_code == 200
+
+
+@pytest.mark.django_db
+@override_settings(LOGIN_MAX_FAILED_ATTEMPTS=3, TRUST_CF_CONNECTING_IP=False)
+def test_login_throttle_ignores_forged_cf_connecting_ip_when_untrusted():
+    Account.objects.create_user(
+        email="victim@example.com", password="correct-horse-1"
+    )
+    client = APIClient()
+    # Without Cloudflare in front, rotating a forged header buys no
+    # fresh bucket: every attempt keys on the peer address (#352).
+    for i in range(3):
+        assert _login(
+            client,
+            REMOTE_ADDR="10.0.0.9",
+            HTTP_CF_CONNECTING_IP=f"1.2.3.{i}",
+        ).status_code == 401
+    assert _login(
+        client,
+        password="correct-horse-1",
+        REMOTE_ADDR="10.0.0.9",
+        HTTP_CF_CONNECTING_IP="5.6.7.8",
+    ).status_code == 429
 
 
 @pytest.mark.django_db

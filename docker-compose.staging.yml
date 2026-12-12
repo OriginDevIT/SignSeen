@@ -21,6 +21,7 @@ services:
       # Caddy terminates TLS in front of the API: trust its
       # forwarded proto, or the production HTTPS redirect loops.
       DJANGO_BEHIND_TLS_PROXY: "1"
+      TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
       DATABASE_URL: postgres://signseen:signseen@db:5432/signseen
       FRONTEND_URL: https://${DOMAIN:-${STAGING_DOMAIN}}
       # Billing (issue #36 follow-up): without these passthroughs the
