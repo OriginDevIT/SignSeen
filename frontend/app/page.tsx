@@ -19,7 +19,6 @@ const lead: React.CSSProperties = {
   lineHeight: 1.65,
   opacity: 0.85,
   margin: "0 0 1rem",
-  maxWidth: "46rem",
 };
 const cta: React.CSSProperties = {
   display: "inline-block",
@@ -63,7 +62,7 @@ const row: React.CSSProperties = {
 
 function Faq({ q, children }: { q: string; children: React.ReactNode }) {
   return (
-    <div style={{ marginTop: "1.25rem", maxWidth: "46rem" }}>
+    <div style={{ marginTop: "1.25rem" }}>
       <p style={{ fontWeight: 650, margin: "0 0 0.25rem" }}>{q}</p>
       <p style={{ margin: 0, lineHeight: 1.65, opacity: 0.85 }}>{children}</p>
     </div>
