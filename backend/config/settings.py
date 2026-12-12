@@ -198,7 +198,7 @@ TWO_STEP_MAX_CHALLENGE_ATTEMPTS = _env_int("TWO_STEP_MAX_CHALLENGE_ATTEMPTS", 5)
 TWO_STEP_ENCRYPTION_KEY = os.environ.get("TWO_STEP_ENCRYPTION_KEY", "")
 # SSRF guard escape hatch for local development only (issue #39).
 URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"
-# Public verification rate limiting (#74): 1/min, 7/hour per IP.
+# Public verification rate limiting (#74): 1/min, 20/hour per IP.
 # The Playwright suite disables it so one spec can check both a valid
 # and an invalid document without waiting out the minute window; the
 # limiter itself is covered by backend tests with the default on.
