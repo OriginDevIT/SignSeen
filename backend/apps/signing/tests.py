@@ -6,6 +6,7 @@ import hashlib
 import http.server
 import io
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -13,6 +14,7 @@ from datetime import datetime, timedelta
 import pymupdf
 import pytest
 from PIL import Image
+from django.core import mail
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -58,6 +60,31 @@ def upload_draft(client, title="Contract", email="sender@example.com", signers=N
     )
 
 
+def verify_sender(client, doc_id, token=None):
+    """Prove the draft's sender email (#370) through the real code
+    flow: request a code, read it from the outbox, confirm it.
+    Returns the confirm response."""
+    headers = {}
+    if token:
+        headers["HTTP_X_DRAFT_TOKEN"] = token
+    before = len(mail.outbox)
+    response = client.post(
+        f"/api/documents/{doc_id}/sender-verification/",
+        {},
+        format="json",
+        **headers,
+    )
+    if response.status_code != 200 or len(mail.outbox) == before:
+        return response
+    code = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+    return client.post(
+        f"/api/documents/{doc_id}/sender-verification/confirm/",
+        {"code": code},
+        format="json",
+        **headers,
+    )
+
+
 def upload_document(client, title="Contract", email="sender@example.com", signers=None, photo_required=False):
     """Upload a draft and send it (steps 1+3). Returns the SEND
     response: {"document": {...}, "sessions": [...]}. If the draft
@@ -67,6 +94,9 @@ def upload_document(client, title="Contract", email="sender@example.com", signer
     if draft.status_code != 201:
         return draft
     doc_id = draft.json()["id"]
+    # Sender identity proof (#370) precedes the send; a verified
+    # account sending as itself answers already-verified with no mail.
+    verify_sender(client, doc_id, draft.json().get("draft_token"))
     # The send proves draft ownership with the draft token (anonymous
     # senders have no account to match against).
     return client.post(
@@ -295,6 +325,7 @@ def test_full_ceremony_signs_seals_and_verifies():
     assert session.status == "signed"
     types = [e.event_type for e in session.events.order_by("created_at")]
     assert types == [
+        "sender.email_verified",
         "session.created",
         "signature.submitted",
         "document.sealed",
@@ -1071,8 +1102,10 @@ from apps.accounts.models import Account
 
 
 def _make_account(email="owner@example.com", tier=Account.Tier.FREE):
+    # Established accounts in these tests have verified email (#370);
+    # unverified behavior has its own dedicated tests.
     account = Account.objects.create_user(
-        email=email, password="longpassword1"
+        email=email, password="longpassword1", email_verified=True
     )
     if tier != Account.Tier.FREE:
         account.tier = tier
@@ -1101,6 +1134,7 @@ def test_free_tier_allows_only_one_pending_document():
     assert first.status_code == 201
     second = upload_draft(client, title="Second")
     assert second.status_code == 201
+    verify_sender(client, first.json()["id"], first.json()["draft_token"])
     assert (
         client.post(
             f"/api/documents/{first.json()['id']}/send/",
@@ -2112,6 +2146,7 @@ def upload_mode_document(client, email, mode=None, pages=2, signers=None):
     if draft.status_code != 201:
         return draft
     doc_id = draft.json()["id"]
+    verify_sender(client, doc_id, draft.json().get("draft_token"))
     return client.post(
         f"/api/documents/{doc_id}/send/",
         {},
@@ -3357,6 +3392,7 @@ def test_verify_hash_double_sealed_pdf_agrees_with_upload():
     doc2_id = draft.json()["id"]
     doc2 = Document.objects.get(pk=doc2_id)
     doc2.original_file.save("resealed.pdf", ContentFile(sealed_once))
+    verify_sender(client, doc2_id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc2_id}/send/",
         {},
@@ -3500,6 +3536,7 @@ def test_verify_resealed_pdf_is_valid():
     assert draft.status_code == 201
     doc_b = Document.objects.get(pk=draft.json()["id"])
     doc_b.original_file.save(f"document-{doc_b.id}.pdf", ContentFile(sealed_a))
+    verify_sender(client, doc_b.id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc_b.id}/send/",
         {},
@@ -3623,6 +3660,7 @@ def test_verify_huge_pdf_is_fast():
     )
     assert draft.status_code == 201
     doc_id = draft.json()["id"]
+    verify_sender(client, doc_id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc_id}/send/",
         {},

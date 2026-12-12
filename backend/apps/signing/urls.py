@@ -22,6 +22,16 @@ urlpatterns = [
         name="session-evidence",
     ),
     path(
+        "documents/<uuid:doc_id>/sender-verification/",
+        views.request_sender_verification,
+        name="document-sender-verification",
+    ),
+    path(
+        "documents/<uuid:doc_id>/sender-verification/confirm/",
+        views.confirm_sender_verification,
+        name="document-sender-verification-confirm",
+    ),
+    path(
         "documents/<uuid:doc_id>/send/",
         views.send_document,
         name="document-send",

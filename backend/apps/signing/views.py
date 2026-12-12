@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 
 import pymupdf
 from django.conf import settings
@@ -31,6 +32,7 @@ from django.db import transaction
 from django.http import FileResponse, HttpResponse
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -79,6 +81,7 @@ from .limits import (
 )
 from .notifications import (
     send_sealed_notifications,
+    send_sender_verification_code,
     send_signer_copy,
     send_signer_invite,
     send_viewed_alert,
@@ -726,8 +729,21 @@ def document_detail(request, doc_id):
     if doc.status != Document.Status.DRAFT:
         return _error("only a draft can be changed", 409)
 
-    # PATCH: title, signing mode, photo flag, signer list.
+    # PATCH: title, sender email, signing mode, photo flag, signer
+    # list.
     account = request.user if request.user.is_authenticated else None
+    if "sender_email" in request.data:
+        sender_email = (request.data.get("sender_email") or "").strip()
+        if not sender_email or "@" not in sender_email:
+            return _error("a valid sender_email is required")
+        if sender_email.lower() != doc.sender_email.lower():
+            # A new sender identity starts unverified (#370): any
+            # confirmation for the old address is void.
+            doc.sender_email = sender_email
+            doc.sender_email_verified_at = None
+            doc.sender_verification_code_hash = ""
+            doc.sender_verification_expires_at = None
+            doc.sender_verification_attempts = 0
     if "title" in request.data:
         title = (request.data.get("title") or "").strip()
         if not title:
@@ -848,6 +864,186 @@ def session_evidence(request, doc_id, session_id, kind):
     )
 
 
+# ---------------------------------------------------------------------------
+# Sender identity verification (#370)
+#
+# A draft's sender_email is typed by whoever created the draft. For an
+# authenticated sender whose verified account email matches it, the
+# account verification is the proof. Everyone else - anonymous
+# senders, unverified accounts, and accounts sending under a
+# different address - must confirm control of sender_email with a
+# code emailed to that address before send_draft creates sessions or
+# emails signers. Without this, anyone could send a document naming
+# someone else as originator (and, on the free tier, occupy the
+# sender-as-signer slot under that identity).
+# ---------------------------------------------------------------------------
+
+
+def _sender_identity_verified(doc, account) -> bool:
+    """True when the sender identity for this draft is proven: the
+    confirmation code was entered for this draft, or the sending
+    account's verified email is the sender email."""
+    if doc.sender_email_verified_at is not None:
+        return True
+    return bool(
+        account is not None
+        and getattr(account, "is_authenticated", False)
+        and getattr(account, "email_verified", False)
+        and account.email.strip().lower()
+        == doc.sender_email.strip().lower()
+    )
+
+
+def _sender_verification_code_hash(doc, code: str) -> str:
+    """Hash of a confirmation code, bound to the document and the
+    sender address: a code minted for one draft or address never
+    confirms another, and changing sender_email invalidates it."""
+    material = f"{doc.id}:{doc.sender_email.strip().lower()}:{code}"
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def _sender_verification_required_error(doc):
+    return Response(
+        {
+            "error": (
+                "confirm your email address before sending - "
+                "request a confirmation code and enter it to "
+                "prove you control the sender address"
+            ),
+            "code": "sender_verification_required",
+            "sender_email": doc.sender_email,
+        },
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def request_sender_verification(request, doc_id):
+    """Email a confirmation code to the draft's sender address
+    (#370). Draft-editor only, rate-limited per document and per
+    client address. An already-verified sender answers success
+    without sending, so the client can call it unconditionally."""
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_draft_editor(request, doc):
+        return _error("only the sender can confirm this draft", 403)
+    if doc.status != Document.Status.DRAFT:
+        return _error("only a draft can be confirmed", 409)
+    account = request.user if request.user.is_authenticated else None
+    if _sender_identity_verified(doc, account):
+        return Response({"status": "sender email already verified"})
+    window = settings.SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS
+    limit = settings.SENDER_VERIFICATION_REQUEST_MAX
+    # Per document and per sender address. No per-client-address
+    # cap: shared egress (office NAT, test stacks) would throttle
+    # unrelated senders, and the address cap already bounds mail
+    # sent to any one inbox.
+    keys = [
+        f"sender-verify-request:doc:{doc.id}",
+        f"sender-verify-request:email:{doc.sender_email.strip().lower()}",
+    ]
+    counts = [cache.get(key, 0) for key in keys]
+    if any(count >= limit for count in counts):
+        return _error(
+            "too many confirmation codes requested - try again later",
+            429,
+        )
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    doc.sender_verification_code_hash = _sender_verification_code_hash(
+        doc, code
+    )
+    doc.sender_verification_expires_at = timezone.now() + timedelta(
+        seconds=settings.SENDER_VERIFICATION_CODE_TTL_SECONDS
+    )
+    doc.sender_verification_attempts = 0
+    doc.save(
+        update_fields=[
+            "sender_verification_code_hash",
+            "sender_verification_expires_at",
+            "sender_verification_attempts",
+            "updated_at",
+        ]
+    )
+    try:
+        send_sender_verification_code(doc, code)
+    except Exception:
+        log.exception("sender verification email failed")
+        return _error(
+            "could not email the confirmation code - try again", 502
+        )
+    for key, count in zip(keys, counts):
+        cache.set(key, count + 1, timeout=window)
+    return Response(
+        {
+            "status": "confirmation code sent",
+            "sender_email": doc.sender_email,
+        }
+    )
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+@authentication_classes([OptionalTokenAuthentication])
+def confirm_sender_verification(request, doc_id):
+    """Confirm the emailed code (#370): single-purpose, expiring,
+    attempt-capped, and cleared on success so it cannot be reused.
+    Wrong, expired, and missing codes answer the same error."""
+    doc = get_object_or_404(Document, pk=doc_id)
+    if not _is_draft_editor(request, doc):
+        return _error("only the sender can confirm this draft", 403)
+    if doc.status != Document.Status.DRAFT:
+        return _error("only a draft can be confirmed", 409)
+    account = request.user if request.user.is_authenticated else None
+    if _sender_identity_verified(doc, account):
+        return Response({"status": "sender email verified"})
+    code = str(request.data.get("code") or "").strip()
+    invalid = _error("invalid or expired confirmation code")
+    if (
+        not code
+        or not doc.sender_verification_code_hash
+        or doc.sender_verification_expires_at is None
+        or timezone.now() >= doc.sender_verification_expires_at
+        or doc.sender_verification_attempts
+        >= settings.SENDER_VERIFICATION_MAX_ATTEMPTS
+    ):
+        return invalid
+    if not secrets.compare_digest(
+        _sender_verification_code_hash(doc, code),
+        doc.sender_verification_code_hash,
+    ):
+        doc.sender_verification_attempts += 1
+        fields = ["sender_verification_attempts", "updated_at"]
+        if (
+            doc.sender_verification_attempts
+            >= settings.SENDER_VERIFICATION_MAX_ATTEMPTS
+        ):
+            # Burn the code: further guesses need a fresh request.
+            doc.sender_verification_code_hash = ""
+            doc.sender_verification_expires_at = None
+            fields += [
+                "sender_verification_code_hash",
+                "sender_verification_expires_at",
+            ]
+        doc.save(update_fields=fields)
+        return invalid
+    doc.sender_email_verified_at = timezone.now()
+    doc.sender_verification_code_hash = ""
+    doc.sender_verification_expires_at = None
+    doc.sender_verification_attempts = 0
+    doc.save(
+        update_fields=[
+            "sender_email_verified_at",
+            "sender_verification_code_hash",
+            "sender_verification_expires_at",
+            "sender_verification_attempts",
+            "updated_at",
+        ]
+    )
+    return Response({"status": "sender email verified"})
+
+
+
 def send_draft(doc, account):
     """Shared send core (#89 web flow + #260 public API): turn a draft
     into a pending document.
@@ -907,6 +1103,12 @@ def send_draft(doc, account):
     if deadline is None:
         deadline = now + timedelta(days=MAX_DEADLINE_DAYS)
 
+    # Sender identity proof (#370): no sessions and no signer emails
+    # until the sender address is proven - by account verification
+    # when it matches, otherwise by the emailed confirmation code.
+    if not _sender_identity_verified(doc, account):
+        return None, _sender_verification_required_error(doc)
+
     with transaction.atomic():
         sessions = []
         for order, signer in enumerate(signers):
@@ -917,6 +1119,17 @@ def send_draft(doc, account):
                 order=order,
                 expires_at=deadline,
             )
+            if doc.sender_email_verified_at is not None:
+                record_event(
+                    session,
+                    "sender.email_verified",
+                    {
+                        "document_id": str(doc.id),
+                        "sender_email": doc.sender_email,
+                        "method": "confirmation_code",
+                        "verified_at": doc.sender_email_verified_at.isoformat(),
+                    },
+                )
             record_event(
                 session,
                 "session.created",

@@ -243,3 +243,26 @@ def send_signer_invite(document, session) -> None:
         msg.send()
     except Exception:
         log.exception("failed to email signer invite to %s", signer_email)
+
+
+def send_sender_verification_code(document, code: str) -> None:
+    """Email the anonymous-sender confirmation code (#370) to the
+    claimed sender address. Unlike the best-effort ceremony mail,
+    failures raise: the sender cannot proceed without the code, so
+    a silent failure would strand the draft with no explanation."""
+    minutes = max(1, settings.SENDER_VERIFICATION_CODE_TTL_SECONDS // 60)
+    body = (
+        f'You are sending "{document.title}" for signature.\n\n'
+        f"Your confirmation code is: {code}\n\n"
+        f"Enter it to confirm this email address and send the "
+        f"signing links. The code expires in {minutes} minutes.\n\n"
+        "If you did not start this signing request, ignore this "
+        "email - nothing will be sent in your name."
+    )
+    msg = EmailMessage(
+        subject=f"Confirm your email to send: {document.title}",
+        body=body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[document.sender_email],
+    )
+    msg.send()

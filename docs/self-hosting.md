@@ -71,7 +71,7 @@ Edit `.env.prod`:
 | `POSTGRES_PASSWORD` | Long random password for the bundled Postgres. |
 | `DJANGO_SECRET_KEY` | Generate: `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
 | `FRONTEND_URL` | `https://<DOMAIN>` - used in signing/reset/status links in emails. |
-| `EMAIL_*` | An SMTP account for email verification, signed-copy delivery, and password resets. Without it, mail is logged to the API console and **signers will not receive copies**. See the email verification note below. |
+| `EMAIL_*` | An SMTP account for email verification, sender confirmation codes, signed-copy delivery, and password resets. Without it, mail is logged to the API console, **signers will not receive copies**, and anonymous senders cannot confirm their address to send at all. See the email verification note below. |
 | `STRIPE_*` | Optional. Leave blank to run free-tier only. For premium: a secret key, a publishable key, one Price ID per plan (monthly/annual), and a webhook signing secret - register the webhook endpoint `https://<DOMAIN>/api/billing/webhook/` in the Stripe dashboard. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Optional Google sign-in (same client ID in both). |
 | `NEXT_PUBLIC_GHL_CHAT_WIDGET_ID` | Optional GoHighLevel support-chat widget. |
@@ -89,7 +89,11 @@ requires a verified email. Configure real SMTP (`EMAIL_BACKEND` set to
 the SMTP backend, plus `EMAIL_HOST` and credentials) before opening
 signups, and confirm a verification email arrives end to end. Accounts
 created through Google sign-in or SSO start verified, because the
-provider asserts the address.
+provider asserts the address. Anonymous sending needs SMTP too: a
+sender without a verified account matching the sender address
+confirms control of that address with a code emailed to it before
+signing links go out, so with the console backend no anonymous
+document can be sent.
 
 ## 3. Launch
 
@@ -373,6 +377,10 @@ likely to change appear in `.env.prod.example` and
 | `EMAIL_VERIFICATION_TIMEOUT_SECONDS` | `86400` (24 hours) | How long a signed email verification link stays valid. |
 | `EMAIL_VERIFICATION_RESEND_MAX` | `5` | Verification email resends allowed per account inside the window below, then HTTP 429. |
 | `EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS` | `3600` | Resend limit window in seconds. |
+| `SENDER_VERIFICATION_CODE_TTL_SECONDS` | `900` (15 minutes) | How long an anonymous-sender confirmation code stays valid. |
+| `SENDER_VERIFICATION_MAX_ATTEMPTS` | `5` | Wrong confirmation-code guesses allowed before the code is burned. |
+| `SENDER_VERIFICATION_REQUEST_MAX` | `5` | Confirmation codes that may be requested per document and sender address inside the window below, then HTTP 429. |
+| `SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS` | `3600` | Confirmation-code request limit window in seconds. |
 | `LOGIN_MAX_FAILED_ATTEMPTS` | `10` | Failed logins allowed per email plus resolved client address inside the window below, then HTTP 429. |
 | `LOGIN_FAILURE_WINDOW_SECONDS` | `900` | Login failure window in seconds. |
 | `LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL` | `50` | Higher failed-login cap per email across all addresses, inside the same window. |

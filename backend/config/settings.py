@@ -172,6 +172,23 @@ EMAIL_VERIFICATION_RESEND_MAX = _env_int("EMAIL_VERIFICATION_RESEND_MAX", 5)
 EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
     "EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS", 3600
 )
+# Anonymous sender verification (#370): a sender without a verified
+# account matching sender_email confirms control of the address with
+# a code emailed to it before signing links are sent. The code lives
+# this long, allows this many wrong guesses, and code requests are
+# capped per document and per sender address inside the window.
+SENDER_VERIFICATION_CODE_TTL_SECONDS = _env_int(
+    "SENDER_VERIFICATION_CODE_TTL_SECONDS", 900
+)
+SENDER_VERIFICATION_MAX_ATTEMPTS = _env_int(
+    "SENDER_VERIFICATION_MAX_ATTEMPTS", 5
+)
+SENDER_VERIFICATION_REQUEST_MAX = _env_int(
+    "SENDER_VERIFICATION_REQUEST_MAX", 5
+)
+SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS = _env_int(
+    "SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS", 3600
+)
 # Auth rate limits (#331): a higher per-email login failure cap
 # across addresses (the per email-plus-address cap above still
 # applies first), password-reset request caps per address-plus-email

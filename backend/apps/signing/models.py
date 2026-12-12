@@ -96,6 +96,22 @@ class Document(models.Model):
     # "email": str}]. Sessions are created from it at send time, so
     # the draft carries the signers before any session exists.
     signer_list = models.JSONField(default=list, blank=True)
+    # Sender identity proof (#370): an anonymous (or otherwise
+    # unverified) sender must confirm control of sender_email with a
+    # code emailed to that address before signing links go out, so
+    # the originator named to signers and on the certificate is
+    # proven, not merely typed. Verified-at is set on confirmation
+    # (or left null when a verified account sends as itself - the
+    # account verification is the proof). The code itself is never
+    # stored, only its hash, bound to this document and address.
+    sender_email_verified_at = models.DateTimeField(null=True, blank=True)
+    sender_verification_code_hash = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    sender_verification_expires_at = models.DateTimeField(
+        null=True, blank=True
+    )
+    sender_verification_attempts = models.PositiveIntegerField(default=0)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.DRAFT
     )

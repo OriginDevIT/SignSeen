@@ -26,6 +26,7 @@ from apps.signing.tests import (
     make_pdf_bytes,
     upload_document,
     upload_draft,
+    verify_sender,
 )
 
 
@@ -48,6 +49,9 @@ def _place_on_draft(client, doc_id, token=None, signer_index=0):
 
 
 def _send(client, doc_id, token=None):
+    # Sender identity proof (#370) precedes a successful send; with a
+    # wrong or missing token this is a no-op and the send still 403s.
+    verify_sender(client, doc_id, token)
     headers = {}
     if token:
         headers["HTTP_X_DRAFT_TOKEN"] = token

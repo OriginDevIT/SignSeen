@@ -42,12 +42,62 @@ export async function createSigningLink(
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, opts.senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // The confirmation no longer shows a counterparty's link (#250):
   // the signing link reaches the signer by email only, so read it
   // from the invite in Mailpit like a real signer would.
   return signingLinkFromMail(opts.signerEmail);
+}
+
+
+// Sender identity confirmation (#370): on step 3, an unverified
+// sender confirms the sender address with the code emailed to it
+// (read from Mailpit). Verified accounts sending as themselves see
+// no panel and this is a no-op.
+export async function confirmSenderEmail(
+  page: Page,
+  senderEmail: string,
+): Promise<void> {
+  const requestButton = page.getByRole("button", { name: "Email me a code" });
+  // A verified account's panel can flash before the account loads;
+  // if Send is already enabled, no confirmation is needed.
+  const sendButton = page.getByRole("button", { name: "Send document" });
+  if ((await requestButton.count()) === 0) return;
+  if (await sendButton.isEnabled().catch(() => false)) return;
+  // A reused sender address may already hold older codes; only a
+  // message that arrives after this click carries the live code.
+  const api = await request.newContext();
+  const search = async () => {
+    const res = await api.get(
+      `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:${senderEmail}`)}`,
+    );
+    const data = await res.json();
+    return (data.messages ?? []).filter((m: { Subject: string }) =>
+      m.Subject.startsWith("Confirm your email to send:"),
+    );
+  };
+  const before = new Set((await search()).map((m: { ID: string }) => m.ID));
+  await requestButton.click();
+  let fresh: { ID: string } | undefined;
+  await expect
+    .poll(
+      async () => {
+        fresh = (await search()).find(
+          (m: { ID: string }) => !before.has(m.ID),
+        );
+        return fresh?.ID ?? null;
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBeNull();
+  const body = await mailBody(fresh!.ID);
+  const match = body.match(/code is: (\d{6})/);
+  expect(match).not.toBeNull();
+  await page.getByPlaceholder("6-digit code").fill(match![1]);
+  await page.getByRole("button", { name: "Confirm code" }).click();
+  await expect(requestButton).toHaveCount(0);
 }
 
 // Read a signer's invite link from Mailpit: the signing link is a

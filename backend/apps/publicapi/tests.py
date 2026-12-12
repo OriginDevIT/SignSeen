@@ -35,7 +35,7 @@ def make_pdf_bytes(text="Test document") -> bytes:
 
 
 def _make_account(email="owner@example.com", tier=Account.Tier.FREE):
-    account = Account.objects.create_user(email=email, password="longpassword1")
+    account = Account.objects.create_user(email=email, password="longpassword1", email_verified=True)
     if tier != Account.Tier.FREE:
         account.tier = tier
         account.save(update_fields=["tier"])

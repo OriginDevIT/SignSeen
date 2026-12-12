@@ -1,6 +1,6 @@
 import { test, expect, devices, request } from "@playwright/test";
 import { samplePdf, samplePhoto, runId, shot, drawSignature } from "./fixtures";
-import { recordGalleryDoc, signingLinkFromMail } from "./helpers";
+import { confirmSenderEmail, recordGalleryDoc, signingLinkFromMail } from "./helpers";
 
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 const MAILPIT_URL = process.env.E2E_MAILPIT_URL; // optional, compose test stack only
@@ -34,6 +34,7 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
 
   await expect(page.getByText("Ready to sign")).toBeVisible();
@@ -99,6 +100,7 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   const events = await eventsRes.json();
   expect(events.chain_valid).toBe(true);
   expect(events.events.map((e: { event_type: string }) => e.event_type)).toEqual([
+    "sender.email_verified",
     "session.created",
     "signing.viewed",
     "signature.submitted",

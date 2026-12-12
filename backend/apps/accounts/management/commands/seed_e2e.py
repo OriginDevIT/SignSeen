@@ -29,6 +29,8 @@ class Command(BaseCommand):
         for email, tier in FIXTURES:
             account, created = Account.objects.get_or_create(email=email)
             account.tier = tier
+            # Fixture accounts stand in for verified senders (#370).
+            account.email_verified = True
             account.set_password(PASSWORD)
             account.save()
             self.stdout.write(

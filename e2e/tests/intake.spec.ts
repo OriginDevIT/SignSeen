@@ -1,7 +1,7 @@
 import { test, expect, request } from "@playwright/test";
 import path from "node:path";
 import { runId, shot } from "./fixtures";
-import { API_URL, createSigningLink, sealCeremony, signingLinkFromMail } from "./helpers";
+import { API_URL, confirmSenderEmail, createSigningLink, sealCeremony, signingLinkFromMail } from "./helpers";
 
 // Manual test script §C: the /send form takes more than PDFs. A DOCX
 // must convert (LibreOffice in the API image) and a web page must
@@ -26,6 +26,7 @@ test("docx intake: converts, renders as PDF, seals", async ({
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // #250: the link reaches the signer by email only now.
@@ -75,6 +76,7 @@ test("web page intake: renders the page to PDF, seals", async ({
     .getByRole("button", { name: "Skip - no fields needed, continue to review" })
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
+  await confirmSenderEmail(page, senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // #250: the link reaches the signer by email only now.

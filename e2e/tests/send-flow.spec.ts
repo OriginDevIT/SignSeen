@@ -6,6 +6,7 @@ import {
   mailBody,
   signingLinkFromMail,
   waitForMail,
+  confirmSenderEmail,
 } from "./helpers";
 
 // Send-flow rework (#89): the full wizard for an anonymous sender -
@@ -90,6 +91,7 @@ test("send flow: anonymous upload -> place a field -> review -> send, no email b
   expect(beforeData.messages ?? []).toHaveLength(0);
 
   // --- Step 3: Send - sessions created, invite emailed ------------------
+  await confirmSenderEmail(page, senderEmail);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // #250: no link or QR on the confirmation for a counterparty.
