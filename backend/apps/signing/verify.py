@@ -52,10 +52,10 @@ REASON_CHAIN_BROKEN = "chain_broken"
 REASON_FILE_ALTERED = "file_altered"
 
 # Abuse guards: 1 verification per minute, 20 per hour, per client IP.
-# Fixed windows in the cache (the default local-memory cache: per
-# process, which is the whole API on the current single-process
-# deployment - a shared cache would be needed if the API ever ran
-# multi-process).
+# Fixed windows in the cache: a shared Redis cache when REDIS_URL is
+# set, so every API worker counts against the same windows; otherwise
+# the default per-process local-memory cache, under which each worker
+# counts on its own (see the cache config in config/settings.py).
 RATE_LIMIT_MINUTE = 1
 RATE_LIMIT_HOUR = 20
 

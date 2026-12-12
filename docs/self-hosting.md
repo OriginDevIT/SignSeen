@@ -317,7 +317,7 @@ likely to change appear in `.env.prod.example` and
 | `PASSWORD_RESET_RATE_WINDOW_SECONDS` | `3600` | Password reset limit window in seconds. |
 | `SIGNUP_MAX_PER_IP_EMAIL` | `10` | Signup attempts allowed per resolved client address plus email inside the window below. |
 | `SIGNUP_RATE_WINDOW_SECONDS` | `3600` | Signup limit window in seconds. |
-| `VERIFY_RATE_LIMIT_ENABLED` | `1` | Public document verification rate limiter (1 per minute, 7 per hour per resolved client address). The end-to-end test stack disables it. |
+| `VERIFY_RATE_LIMIT_ENABLED` | `1` | Public document verification rate limiter (1 per minute, 20 per hour per resolved client address). The end-to-end test stack disables it. |
 | `API_KEY_RATE_LIMIT_MINUTE` | `100` | Public API requests allowed per API key per minute, then HTTP 429. |
 | `API_KEY_RATE_LIMIT_HOUR` | `5000` | Public API requests allowed per API key per hour, then HTTP 429. |
 
