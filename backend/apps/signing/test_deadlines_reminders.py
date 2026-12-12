@@ -437,3 +437,26 @@ def test_create_with_reminders_off_keeps_them_off():
     doc = Document.objects.get(pk=sent["document"]["id"])
     assert doc.reminders_enabled is False
     assert sent["document"]["reminders_enabled"] is False
+
+
+@pytest.mark.django_db
+def test_signer_payload_and_invite_carry_the_deadline():
+    client = APIClient()
+    deadline = _date_in(5)
+    sent = _send_with_deadline(client, deadline).json()
+    session = SigningSession.objects.get(pk=sent["sessions"][0]["id"])
+    payload = client.get(f"/api/sessions/{session.token}/").json()
+    assert payload["signing_deadline"].startswith(deadline)
+    invites = [m for m in mail.outbox if "jane@example.com" in m.to]
+    assert invites and f"Please sign by {deadline}" in invites[0].body
+
+
+@pytest.mark.django_db
+def test_signer_payload_deadline_defaults_to_link_expiry():
+    # No sender-set deadline: send stamps the 30-day link expiry as
+    # the deadline, and the signer payload carries that date.
+    client = APIClient()
+    sent = upload_document(client).json()
+    session = SigningSession.objects.get(pk=sent["sessions"][0]["id"])
+    payload = client.get(f"/api/sessions/{session.token}/").json()
+    assert payload["signing_deadline"] == payload["expires_at"]

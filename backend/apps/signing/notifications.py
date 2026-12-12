@@ -218,9 +218,17 @@ def send_signer_invite(document, session) -> None:
         and document.sessions.count() > 1
         else ""
     )
+    deadline_note = (
+        f"Please sign by "
+        f"{document.signing_deadline.strftime('%Y-%m-%d')}. "
+        "The link stops working after the deadline.\n\n"
+        if document.signing_deadline is not None
+        else ""
+    )
     body = (
         f"{session.signer_name or 'You'} are asked to sign "
         f'"{document.title}".\n\n'
+        f"{deadline_note}"
         f"Your signing link: {signing_url}\n"
         f"{order_note}\n"
         "The document you need to sign is attached. No account needed - "

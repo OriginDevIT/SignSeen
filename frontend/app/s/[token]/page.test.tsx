@@ -79,7 +79,8 @@ const SESSION = {
   usable: true,
   waiting: false,
   branding: { name: "", color: "", logo: null },
-  expires_at: "2026-12-11T00:00:00Z",
+  signing_deadline: "2026-12-13T23:59:59Z",
+  expires_at: "2026-12-13T23:59:59Z",
   created_at: "2026-11-11T00:00:00Z",
   signing_url: "https://example.com/s/tok-1",
   fields: [
@@ -1172,5 +1173,26 @@ describe("SignPage ceremony intro photo wording (#193)", () => {
       screen.getByText(/snap a quick photo as a witness/),
     ).toBeTruthy();
     expect(screen.queryByText(/A witness photo is optional/)).toBeNull();
+  });
+});
+
+describe("SignPage signing deadline", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows the sender-set deadline on the intro", async () => {
+    await renderIntro();
+    expect(screen.getByText(/Please sign by December 13, 2026/)).toBeTruthy();
+  });
+
+  it("shows no deadline line when none was set", async () => {
+    vi.mocked(getSession).mockResolvedValue({
+      ...SESSION,
+      signing_deadline: null,
+    } as never);
+    render(<SignPage />);
+    await screen.findByText("Contract");
+    expect(screen.queryByText(/Please sign by/)).toBeNull();
   });
 });
