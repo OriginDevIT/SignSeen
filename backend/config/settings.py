@@ -201,11 +201,18 @@ PASSWORD_RESET_TIMEOUT = 86400
 # Two-step authentication (apps.accounts.two_step, #264): a sign-in
 # challenge token (issued after the first factor checks out) lives
 # this long, and allows this many second-factor attempts before it
-# is invalidated and the sign-in must start over. TWO_STEP_ENCRYPTION_KEY,
-# when set, is the Fernet key that encrypts stored TOTP secrets;
-# otherwise the key is derived from SECRET_KEY.
+# is invalidated and the sign-in must start over. The per-challenge
+# limit is not the guessing bound (#365): a correct first factor
+# mints a fresh challenge, so a per-account counter locks the second
+# factor after this many failed attempts (across every challenge
+# and first-factor path) for this many seconds. The defaults mirror
+# the login brute-force guard above (10 failures, 15 minutes).
+# TWO_STEP_ENCRYPTION_KEY, when set, is the Fernet key that encrypts
+# stored TOTP secrets; otherwise the key is derived from SECRET_KEY.
 TWO_STEP_CHALLENGE_TTL_SECONDS = _env_int("TWO_STEP_CHALLENGE_TTL_SECONDS", 600)
 TWO_STEP_MAX_CHALLENGE_ATTEMPTS = _env_int("TWO_STEP_MAX_CHALLENGE_ATTEMPTS", 5)
+TWO_STEP_MAX_FAILED_ATTEMPTS = _env_int("TWO_STEP_MAX_FAILED_ATTEMPTS", 10)
+TWO_STEP_LOCKOUT_SECONDS = _env_int("TWO_STEP_LOCKOUT_SECONDS", 900)
 TWO_STEP_ENCRYPTION_KEY = os.environ.get("TWO_STEP_ENCRYPTION_KEY", "")
 # SSRF guard escape hatch for local development only (issue #39).
 URL_FETCH_ALLOW_PRIVATE = os.environ.get("URL_FETCH_ALLOW_PRIVATE", "0") == "1"

@@ -37,17 +37,19 @@ from .google_auth import verify_google_id_token
 from .models import Account, ApiKey, RecoveryCode
 from .sso import enforcing_provider_for_email
 from .two_step import (
+    SecondFactorResult,
     consume_challenge,
     decrypt_totp_secret,
     encrypt_totp_secret,
     hash_recovery_code,
     invalidate_challenge,
     issue_challenge,
+    matched_totp_timestep,
     new_recovery_codes,
     new_totp_secret,
     provisioning_uri,
-    recovery_code_matches,
-    verify_totp_code,
+    second_factor_locked,
+    verify_second_factor,
 )
 
 log = logging.getLogger(__name__)
@@ -226,14 +228,44 @@ def signup(request):
     )
 
 
-def _login_response(account: Account):
+def _second_factor_error(account, result, request):
+    """The error response for a failed second-factor verification,
+    or None when it succeeded. LOCKED answers 429 (the code was not
+    checked and nothing was spent); a wrong or replayed code
+    answers 401, including the failure that engages the lockout.
+    Shared by sign-in redemption and the management endpoints below
+    so every second-factor check answers the same way (#365)."""
+    if result is SecondFactorResult.OK:
+        return None
+    if result is SecondFactorResult.LOCKED or second_factor_locked(account):
+        log_security_event("auth.two_step_lockout", account.id, request)
+    if result is SecondFactorResult.LOCKED:
+        return _error(
+            "too many failed verification attempts - try again later", 429
+        )
+    return _error("invalid verification code", 401)
+
+
+def _login_response(account: Account, request=None):
     """The sign-in answer for an account whose first factor just
     checked out (password, or Google). Two-step accounts get a
     challenge token instead of a session token - the session token
     only follows the second factor (see login_two_step). Accounts
     without two-step get the session token straight away, so their
-    sign-in is unchanged."""
+    sign-in is unchanged.
+
+    A second-factor lockout (#365) refuses here, before a challenge
+    is minted: the first factor has already checked out, so the
+    refusal leaks nothing, and no fresh challenge can be looped for
+    more guesses until the window lapses. The SSO callback applies
+    the same check before issuing its challenge."""
     if account.two_step_enabled:
+        if second_factor_locked(account):
+            log_security_event("auth.two_step_lockout", account.id, request)
+            return _error(
+                "too many failed verification attempts - try again later",
+                429,
+            )
         return Response(
             {
                 "two_step_required": True,
@@ -293,6 +325,11 @@ def login(request):
         log_security_event("auth.login_failed", known, request)
         # Same message for unknown email vs wrong password (no enumeration).
         return _error("invalid email or password", 401)
+    # A correct password clears the login failure counters only.
+    # The per-account second-factor counter (#365) is separate
+    # state and is not cleared by first-factor success - clearing
+    # it here is what would let second-factor guesses loop across
+    # fresh challenges.
     cache.delete(fail_key)
     cache.delete(email_fail_key)
     # SSO enforcement (#263): this domain's organisation requires
@@ -308,7 +345,7 @@ def login(request):
             403,
         )
     _claim_documents(account)
-    return _login_response(account)
+    return _login_response(account, request)
 
 
 @api_view(["POST"])
@@ -317,11 +354,17 @@ def login(request):
 def login_two_step(request):
     """Second step of sign-in for two-step accounts (#264).
 
-    The challenge token came from login/ or google/ after the first
-    factor checked out. Present a TOTP code from the authenticator
-    app, or a recovery code (single-use: a matching code is spent
-    here). Too many failed attempts invalidate the challenge, so the
-    sign-in must start over from the password. A wrong code, an
+    The challenge token came from login/, google/, or the SSO
+    callback after the first factor checked out - every path
+    redeems here, so the per-account failure counter and lockout
+    (#365) gate all of them. Present a TOTP code from the
+    authenticator app, or a recovery code (single-use: a matching
+    code is spent here). Too many failed attempts invalidate the
+    challenge, so the sign-in must start over from the first factor;
+    failed attempts also count against the account across
+    challenges, and once that cap is reached the second factor is
+    locked for the lockout window - attempts during the lockout
+    answer 429 and spend nothing. A wrong or replayed code, an
     expired challenge, and an unknown token all answer the same 401.
     """
     code = request.data.get("code") or ""
@@ -343,10 +386,14 @@ def login_two_step(request):
     if not account.two_step_enabled:
         invalidate_challenge(request.data.get("challenge_token") or "")
         return _error("two-step authentication is not enabled", 409)
-    if not _verify_second_factor(
+    result = verify_second_factor(
         account, code=code, recovery_code=recovery_code
-    ):
-        return _error("invalid verification code", 401)
+    )
+    if result is SecondFactorResult.LOCKED:
+        invalidate_challenge(request.data.get("challenge_token") or "")
+    error = _second_factor_error(account, result, request)
+    if error is not None:
+        return error
     invalidate_challenge(request.data.get("challenge_token") or "")
     _claim_documents(account)
     token = issue_token(account)
@@ -482,7 +529,7 @@ def google_login(request):
     else:
         _adopt_verified_identity(account)
     _claim_documents(account)
-    return _login_response(account)
+    return _login_response(account, request)
 
 
 @api_view(["POST"])
@@ -601,30 +648,6 @@ def me(request):
 # ---------------------------------------------------------------------------
 
 
-def _verify_second_factor(account, code="", recovery_code=""):
-    """True when the presented second factor checks out. A recovery
-    code is single-use: a matching unused code is spent here. A
-    stored secret that no longer decrypts (the encryption key
-    changed) fails closed - the recovery codes still work, so the
-    account is never locked out by a key rotation."""
-    if code:
-        if not account.totp_secret:
-            return False
-        try:
-            secret = decrypt_totp_secret(account.totp_secret)
-        except ValueError:
-            return False
-        return verify_totp_code(secret, code)
-    if recovery_code:
-        for stored in account.recovery_codes.filter(used_at__isnull=True):
-            if recovery_code_matches(recovery_code, stored.code_hash):
-                stored.used_at = timezone.now()
-                stored.save(update_fields=["used_at"])
-                return True
-        return False
-    return False
-
-
 def _mint_recovery_codes(account):
     """Replace the account's recovery codes with a fresh set.
     Returns the plaintext codes - shown once, never stored."""
@@ -675,18 +698,33 @@ def two_step_confirm(request):
         secret = decrypt_totp_secret(account.totp_pending_secret)
     except ValueError:
         return _error("setup could not be completed - start setup again")
-    if not verify_totp_code(secret, code):
+    # Setup confirmation proves possession of the pending secret,
+    # which the setup endpoint just showed this session - a wrong
+    # code here is not a guess against a stored factor, so it does
+    # not count toward the failure counter. The accepted timestep
+    # is recorded, though: the confirmation code is spent and
+    # cannot be replayed at the next sign-in (#365).
+    timestep = matched_totp_timestep(secret, code)
+    if timestep is None:
         return _error("invalid verification code", 401)
     with transaction.atomic():
         codes = _mint_recovery_codes(account)
         account.two_step_enabled = True
         account.totp_secret = account.totp_pending_secret
         account.totp_pending_secret = ""
+        account.two_step_failed_attempts = 0
+        account.two_step_last_failed_at = None
+        account.two_step_locked_until = None
+        account.two_step_last_used_timestep = timestep
         account.save(
             update_fields=[
                 "two_step_enabled",
                 "totp_secret",
                 "totp_pending_secret",
+                "two_step_failed_attempts",
+                "two_step_last_failed_at",
+                "two_step_locked_until",
+                "two_step_last_used_timestep",
             ]
         )
     log_security_event("auth.two_step_enabled", account.id, request)
@@ -698,8 +736,10 @@ def two_step_confirm(request):
 def two_step_disable(request):
     """Disable two-step. Requires the second factor itself - a TOTP
     code, or a recovery code - so a stolen session token alone
-    cannot strip the account's second factor. All recovery codes
-    are deleted with it."""
+    cannot strip the account's second factor. Verification goes
+    through the same per-account counter, lockout, and replay
+    tracking as sign-in (#365), so a stolen session cannot guess
+    the factor either. All recovery codes are deleted with it."""
     account = request.user
     if not account.two_step_enabled:
         return _error("two-step authentication is not enabled", 409)
@@ -707,20 +747,33 @@ def two_step_disable(request):
     recovery_code = request.data.get("recovery_code") or ""
     if not code and not recovery_code:
         return _error("a verification code or recovery code is required")
-    if not _verify_second_factor(
-        account, code=code, recovery_code=recovery_code
-    ):
-        return _error("invalid verification code", 401)
+    error = _second_factor_error(
+        account,
+        verify_second_factor(account, code=code, recovery_code=recovery_code),
+        request,
+    )
+    if error is not None:
+        return error
     with transaction.atomic():
         RecoveryCode.objects.filter(account=account).delete()
         account.two_step_enabled = False
         account.totp_secret = ""
         account.totp_pending_secret = ""
+        # The factor is gone; its counter, lockout, and replay
+        # record go with it, so a later setup starts clean.
+        account.two_step_failed_attempts = 0
+        account.two_step_last_failed_at = None
+        account.two_step_locked_until = None
+        account.two_step_last_used_timestep = None
         account.save(
             update_fields=[
                 "two_step_enabled",
                 "totp_secret",
                 "totp_pending_secret",
+                "two_step_failed_attempts",
+                "two_step_last_failed_at",
+                "two_step_locked_until",
+                "two_step_last_used_timestep",
             ]
         )
     log_security_event("auth.two_step_disabled", account.id, request)
@@ -732,13 +785,18 @@ def two_step_disable(request):
 def two_step_recovery_codes(request):
     """Mint a fresh set of recovery codes, replacing the old ones.
     Requires a current TOTP code - a recovery code cannot mint its
-    own replacements. The new codes are returned once."""
+    own replacements. The code is verified under the same
+    per-account counter, lockout, and replay tracking as sign-in
+    (#365). The new codes are returned once."""
     account = request.user
     if not account.two_step_enabled:
         return _error("two-step authentication is not enabled", 409)
     code = request.data.get("code") or ""
-    if not _verify_second_factor(account, code=code):
-        return _error("invalid verification code", 401)
+    error = _second_factor_error(
+        account, verify_second_factor(account, code=code), request
+    )
+    if error is not None:
+        return error
     codes = _mint_recovery_codes(account)
     return Response({"recovery_codes": codes})
 

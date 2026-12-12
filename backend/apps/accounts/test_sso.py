@@ -326,6 +326,37 @@ def test_sso_callback_two_step_account_returns_challenge(
     assert consume_challenge(params["challenge_token"][0]) == str(account.id)
 
 
+def test_sso_callback_two_step_lockout_issues_no_challenge(
+    client, provider, monkeypatch
+):
+    """The per-account second-factor lockout (#365) gates the SSO
+    path too: while it is in force the callback redirects with an
+    error and mints neither a session token nor a challenge."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    account = Account.objects.create_user(email="a@example.com")
+    account.two_step_enabled = True
+    account.totp_secret = "encrypted-placeholder"
+    account.two_step_locked_until = timezone.now() + timedelta(seconds=900)
+    account.save()
+    _stub_provider_calls(
+        monkeypatch,
+        identity={
+            "email": "a@example.com",
+            "name": "",
+            "subject": "subject-locked",
+        },
+    )
+    response = client.get(_callback_url(provider))
+    assert response.status_code == 302
+    params = _redirect_params(response)
+    assert "token" not in params
+    assert "challenge_token" not in params
+    assert "too many failed verification attempts" in params["error"][0]
+
+
 def test_sso_callback_rejects_email_reassigned_to_linked_identity(
     client, provider, monkeypatch
 ):

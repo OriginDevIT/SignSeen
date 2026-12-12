@@ -1,27 +1,41 @@
 """Two-step authentication (TOTP + recovery codes) (#264).
 
 An account enables a second factor - a TOTP authenticator app - and
-must then present it at every sign-in (password or Google). The TOTP
-secret is stored Fernet-encrypted under a key derived from the
-deployment's secret key, following the webhook-signing-secret pattern
-in ``apps.webhooks.crypto``: database access alone does not expose
-it. Recovery codes are the fallback for a lost authenticator: ten
-single-use codes, stored as SHA-256 hashes (the plaintext is shown
-once, at creation), usable at sign-in and to disable two-step.
+must then present it at every sign-in (password, Google, or SSO).
+The TOTP secret is stored Fernet-encrypted under a key derived from
+the deployment's secret key, following the webhook-signing-secret
+pattern in ``apps.webhooks.crypto``: database access alone does not
+expose it. Recovery codes are the fallback for a lost authenticator:
+ten single-use codes, stored as SHA-256 hashes (the plaintext is
+shown once, at creation), usable at sign-in and to disable two-step.
 
 Sign-in with two-step enabled is a two-call flow: the first call
-(password or Google) verifies the first factor and returns a
+(password, Google, or SSO) verifies the first factor and returns a
 short-lived, single-use challenge token; the second call presents
 the TOTP code (or a recovery code) with that token and receives the
 session token. Challenge tokens live in the cache, not the database,
 and allow only a few attempts before they are invalidated.
+
+The per-challenge attempt limit alone does not bound guessing: a
+correct first factor mints a fresh challenge, so attempts could loop
+across challenges indefinitely (#365). The bound that holds is
+per-account state in the database (fields on the account): a
+second-factor failure counter with a lockout window, independent of
+challenge tokens and of which first factor was used, plus the last
+TOTP timestep accepted, so a code cannot be replayed inside its
+validity window. The database is deliberate over the cache here:
+the cache is per-process unless REDIS_URL is set, and a restart or
+eviction would clear a cached lockout or replay record, while the
+account row is shared by every worker and survives restarts.
 """
 
 import base64
 import hashlib
 import hmac
 import secrets
-import string
+import time
+from datetime import timedelta
+from enum import Enum
 
 import pyotp
 from cryptography.fernet import Fernet, InvalidToken
@@ -30,6 +44,8 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
+from django.utils import timezone
 
 ISSUER_NAME = "SignSeen"
 
@@ -107,17 +123,32 @@ def provisioning_uri(secret: str, email: str) -> str:
     )
 
 
-def verify_totp_code(secret: str, code: str) -> bool:
-    """A TOTP code against a secret. Spaces are ignored (apps and
-    users both group digits); valid_window=1 tolerates one 30-second
-    step of clock skew either side."""
-    code = (code or "").replace(" ", "")
+def matched_totp_timestep(secret: str, code: str, at_time=None):
+    """The TOTP timestep a code matches, or None when it matches no
+    timestep in the accepted window. Spaces are ignored (apps and
+    users both group digits); the window tolerates one 30-second
+    step of clock skew either side, like valid_window=1. Returning
+    the timestep (not just a boolean) is what lets the caller
+    refuse a code whose timestep was already accepted (#365). When
+    a code happens to match two timesteps, the later one wins - it
+    is a valid code for that timestep too."""
+    if not isinstance(code, str):
+        return None
+    code = code.replace(" ", "")
     if not code.isdigit():
-        return False
+        return None
     try:
-        return pyotp.TOTP(secret).verify(code, valid_window=1)
+        totp = pyotp.TOTP(secret)
+        counter = int(at_time if at_time is not None else time.time()) // totp.interval
+        matched = None
+        for offset in (-1, 0, 1):
+            candidate = counter + offset
+            if hmac.compare_digest(totp.generate_otp(candidate), code):
+                matched = candidate
+        return matched
     except Exception:
-        return False
+        return None
+
 
 
 def new_recovery_codes() -> list[str]:
@@ -139,7 +170,9 @@ def new_recovery_codes() -> list[str]:
 def normalize_recovery_code(code: str) -> str:
     """A recovery code as the account typed it, reduced to its
     canonical form: uppercase, dashes and spaces stripped."""
-    return (code or "").upper().replace("-", "").replace(" ", "")
+    if not isinstance(code, str):
+        return ""
+    return code.upper().replace("-", "").replace(" ", "")
 
 
 def hash_recovery_code(code: str) -> str:
@@ -151,6 +184,168 @@ def hash_recovery_code(code: str) -> str:
 
 def recovery_code_matches(code: str, code_hash: str) -> bool:
     return hmac.compare_digest(hash_recovery_code(code), code_hash)
+
+
+# ---------------------------------------------------------------------------
+# Per-account second-factor failure counter, lockout, and TOTP replay
+# tracking (#365). State lives on the account row (see the module
+# docstring for why the database, not the cache). Every path that
+# verifies the second factor - sign-in redemption for password,
+# Google, and SSO challenges alike, disabling two-step, and minting
+# fresh recovery codes - goes through verify_second_factor, so the
+# counter gates all of them. First-factor success never touches this
+# state; only a successful second factor (or the lockout window
+# lapsing) clears it.
+# ---------------------------------------------------------------------------
+
+
+class SecondFactorResult(Enum):
+    OK = "ok"
+    INVALID = "invalid"
+    LOCKED = "locked"
+
+
+# The account fields this module maintains, synced back onto the
+# caller's instance after verification under the row lock.
+_STATE_FIELDS = (
+    "two_step_failed_attempts",
+    "two_step_last_failed_at",
+    "two_step_locked_until",
+    "two_step_last_used_timestep",
+)
+
+
+def _max_failed_attempts() -> int:
+    return max(1, settings.TWO_STEP_MAX_FAILED_ATTEMPTS)
+
+
+def _lockout_seconds() -> int:
+    return max(0, settings.TWO_STEP_LOCKOUT_SECONDS)
+
+
+def second_factor_locked(account, now=None) -> bool:
+    """True while the account's second-factor lockout is in force.
+    Checked before a challenge is issued (every first-factor path)
+    and again before a presented code is verified, so a challenge
+    minted before the lockout engaged cannot redeem during it."""
+    locked_until = account.two_step_locked_until
+    return locked_until is not None and locked_until > (now or timezone.now())
+
+
+def _clear_failure_state(account) -> None:
+    account.two_step_failed_attempts = 0
+    account.two_step_last_failed_at = None
+    account.two_step_locked_until = None
+
+
+def _decay_stale_failures(account, now) -> None:
+    """Reset the counter when it no longer describes a current
+    guessing run: the lockout window has lapsed, or the last failure
+    is older than the lockout window, so isolated typos spread over
+    days never accumulate into a lockout. In-memory only - the
+    caller saves the account on both the success and failure paths,
+    which persists the reset either way."""
+    if account.two_step_locked_until is not None:
+        if account.two_step_locked_until <= now:
+            _clear_failure_state(account)
+        return
+    last_failed = account.two_step_last_failed_at
+    if last_failed is not None and now - last_failed > timedelta(
+        seconds=_lockout_seconds()
+    ):
+        _clear_failure_state(account)
+
+
+def _record_failure(account, now) -> SecondFactorResult:
+    _decay_stale_failures(account, now)
+    account.two_step_failed_attempts += 1
+    account.two_step_last_failed_at = now
+    if account.two_step_failed_attempts >= _max_failed_attempts():
+        account.two_step_locked_until = now + timedelta(
+            seconds=_lockout_seconds()
+        )
+    account.save(update_fields=list(_STATE_FIELDS))
+    return SecondFactorResult.INVALID
+
+
+def _record_success(account, timestep=None) -> SecondFactorResult:
+    _clear_failure_state(account)
+    if timestep is not None:
+        account.two_step_last_used_timestep = timestep
+    account.save(update_fields=list(_STATE_FIELDS))
+    return SecondFactorResult.OK
+
+
+def verify_second_factor(account, code="", recovery_code=""):
+    """Verify a presented second factor against the account's stored
+    secret or recovery codes, maintaining the failure counter,
+    lockout, and TOTP replay record (#365).
+
+    Returns a SecondFactorResult: OK, INVALID (wrong, replayed, or
+    spent code - the failure counts toward the lockout), or LOCKED
+    (the lockout is in force - the code is not checked, a recovery
+    code is not spent, and the attempt counts nothing further).
+
+    The account row is re-read under select_for_update inside a
+    transaction, so concurrent attempts against one account
+    serialise: the counter cannot be raced past its cap, one TOTP
+    timestep cannot be accepted twice, and one recovery code cannot
+    be spent twice. The maintained fields are synced back onto the
+    caller's instance.
+
+    A stored secret that no longer decrypts (the encryption key
+    changed) fails closed as INVALID - the recovery codes still
+    work, so the account is never locked out by a key rotation.
+    """
+    from .models import Account
+
+    now = timezone.now()
+    with transaction.atomic():
+        try:
+            locked = Account.objects.select_for_update().get(pk=account.pk)
+        except Account.DoesNotExist:
+            return SecondFactorResult.INVALID
+        try:
+            if not locked.two_step_enabled:
+                return SecondFactorResult.INVALID
+            if second_factor_locked(locked, now):
+                return SecondFactorResult.LOCKED
+            _decay_stale_failures(locked, now)
+            if code:
+                if not locked.totp_secret:
+                    return _record_failure(locked, now)
+                try:
+                    secret = decrypt_totp_secret(locked.totp_secret)
+                except ValueError:
+                    return _record_failure(locked, now)
+                timestep = matched_totp_timestep(secret, code)
+                if timestep is None:
+                    return _record_failure(locked, now)
+                last_used = locked.two_step_last_used_timestep
+                if last_used is not None and timestep <= last_used:
+                    # Replay: this timestep (or a later one) was
+                    # already accepted. Counts as a failure, so
+                    # replay probing also runs into the lockout.
+                    return _record_failure(locked, now)
+                return _record_success(locked, timestep=timestep)
+            if recovery_code:
+                for stored in locked.recovery_codes.filter(
+                    used_at__isnull=True
+                ):
+                    if recovery_code_matches(recovery_code, stored.code_hash):
+                        # Spend atomically: only the attempt that
+                        # stamps used_at on a still-unused row wins.
+                        spent = locked.recovery_codes.filter(
+                            pk=stored.pk, used_at__isnull=True
+                        ).update(used_at=now)
+                        if spent:
+                            return _record_success(locked)
+                        return _record_failure(locked, now)
+                return _record_failure(locked, now)
+            return _record_failure(locked, now)
+        finally:
+            for field in _STATE_FIELDS:
+                setattr(account, field, getattr(locked, field))
 
 
 # ---------------------------------------------------------------------------

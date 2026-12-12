@@ -467,12 +467,16 @@ paths:
       summary: Complete sign-in with the second factor
       description: >-
         Second step of sign-in for a two-step account. The
-        challenge token came from the password or Google sign-in
-        after the first factor checked out. Present a TOTP code
-        from the authenticator app, or a single-use recovery code.
-        Too many failed attempts invalidate the challenge, so the
-        sign-in must start over. A wrong code, an expired
-        challenge, and an unknown token all answer the same 401.
+        challenge token came from the password, Google, or SSO
+        sign-in after the first factor checked out. Present a TOTP
+        code from the authenticator app, or a single-use recovery
+        code. Too many failed attempts invalidate the challenge, so
+        the sign-in must start over; failed attempts also count
+        against the account across challenges, and reaching the
+        per-account cap locks the second factor for the lockout
+        window (429, nothing spent). A wrong or replayed code, an
+        expired challenge, and an unknown token all answer the
+        same 401.
       requestBody:
         required: true
         content:
@@ -511,6 +515,16 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          description: >-
+            The account's second factor is locked after too many
+            failed attempts. The presented code was not checked
+            and a recovery code was not spent; retry after the
+            lockout window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/auth/sso/providers/:
     get:
       tags: [Single sign-on]
@@ -665,7 +679,9 @@ paths:
       description: >-
         Requires the second factor itself - a TOTP code, or a
         recovery code - so a stolen session token alone cannot
-        strip the account's second factor. All recovery codes are
+        strip the account's second factor. Verification is under
+        the same per-account failure counter, lockout, and
+        single-use code rule as sign-in. All recovery codes are
         deleted with it.
       security:
         - WebAuth: []
@@ -704,6 +720,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: >-
+            The account's second factor is locked after too many
+            failed attempts; retry after the lockout window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/auth/two-step/recovery-codes/:
     post:
       tags: [Two-step authentication]
@@ -711,7 +735,9 @@ paths:
       description: >-
         Replaces the account's recovery codes with a fresh set,
         returned once. Requires a current TOTP code - a recovery
-        code cannot mint its own replacements.
+        code cannot mint its own replacements. The code is
+        verified under the same per-account failure counter,
+        lockout, and single-use rule as sign-in.
       security:
         - WebAuth: []
       requestBody:
@@ -736,6 +762,14 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           description: Two-step authentication is not enabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: >-
+            The account's second factor is locked after too many
+            failed attempts; retry after the lockout window.
           content:
             application/json:
               schema:

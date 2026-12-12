@@ -2,13 +2,18 @@
 
 TOTP setup/confirm, sign-in enforcement (password and Google),
 recovery codes (sign-in, disable, regeneration), disable rules,
-challenge attempt limits, and the API-key auth path staying
-independent of two-step.
+challenge attempt limits, the per-account second-factor failure
+counter, lockout, and TOTP replay tracking (#365), and the API-key
+auth path staying independent of two-step.
 """
+
+import time
+from datetime import timedelta
 
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
@@ -31,17 +36,33 @@ def _auth_client(account):
 
 def _enable_two_step(client):
     """Run setup + confirm for the authed account. Returns
-    (secret, recovery_codes)."""
+    (secret, recovery_codes).
+
+    Confirmation spends the timestep it accepts (#365), so confirm
+    with the previous timestep's code (inside the accepted window)
+    and leave the current code fresh for the sign-in or management
+    action under test."""
     setup = client.post("/api/auth/two-step/setup/", {}, format="json")
     assert setup.status_code == 200
     secret = setup.json()["secret"]
     confirm = client.post(
         "/api/auth/two-step/confirm/",
-        {"code": pyotp.TOTP(secret).now()},
+        {"code": pyotp.TOTP(secret).at(time.time() - 30)},
         format="json",
     )
     assert confirm.status_code == 200
     return secret, confirm.json()["recovery_codes"]
+
+
+def _wrong_code(secret):
+    """A 6-digit code that is valid for no timestep in the accepted
+    window, so a guess in a test is wrong by construction."""
+    totp = pyotp.TOTP(secret)
+    valid = {totp.at(time.time() + offset) for offset in (-30, 0, 30)}
+    for candidate in ("000000", "111111", "222222", "333333"):
+        if candidate not in valid:
+            return candidate
+    raise AssertionError("no wrong code candidate left")
 
 
 def _login_challenge(email="a@example.com", password=PASSWORD):
@@ -449,6 +470,228 @@ def test_regenerate_when_not_enabled_is_rejected():
         ).status_code
         == 409
     )
+
+
+
+# ---------------------------------------------------------------------------
+# Per-account failure counter, lockout, and replay tracking (#365)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_looping_fresh_challenges_hits_per_account_lockout(settings, monkeypatch):
+    """The per-challenge limit is not the guessing bound: each
+    correct password mints a fresh challenge, so failures must
+    accumulate per account across challenges until the lockout
+    engages - and then every first-factor path refuses."""
+    settings.TWO_STEP_MAX_CHALLENGE_ATTEMPTS = 5
+    settings.TWO_STEP_MAX_FAILED_ATTEMPTS = 10
+    settings.TWO_STEP_LOCKOUT_SECONDS = 900
+    settings.GOOGLE_OAUTH_CLIENT_ID = "client-123"
+    monkeypatch.setattr(
+        "apps.accounts.views.verify_google_id_token",
+        lambda token: {"email": "loop@example.com", "name": "A User"},
+    )
+    account = _make_account(email="loop@example.com")
+    client = _auth_client(account)
+    secret, codes = _enable_two_step(client)
+    wrong = _wrong_code(secret)
+    # Challenges minted before the lockout engages, held back to
+    # prove redemption is gated too, not just issuance.
+    held_for_totp = _login_challenge(email="loop@example.com")
+    held_for_recovery = _login_challenge(email="loop@example.com")
+    # Two full challenges of wrong guesses: 10 failures. Every
+    # fresh password sign-in between them succeeds as a first
+    # factor and must not clear the second-factor counter.
+    for _ in range(2):
+        challenge = _login_challenge(email="loop@example.com")
+        for _ in range(5):
+            assert _complete_login(challenge, code=wrong).status_code == 401
+    account.refresh_from_db()
+    assert account.two_step_failed_attempts == 10
+    assert account.two_step_locked_until > timezone.now()
+    # A correct password no longer mints a challenge.
+    login = APIClient().post(
+        "/api/auth/login/",
+        {"email": "loop@example.com", "password": PASSWORD},
+        format="json",
+    )
+    assert login.status_code == 429
+    assert "challenge_token" not in login.json()
+    assert "token" not in login.json()
+    # Google sign-in is gated the same way.
+    google = APIClient().post(
+        "/api/auth/google/", {"id_token": "fake-token"}, format="json"
+    )
+    assert google.status_code == 429
+    assert "challenge_token" not in google.json()
+    # A challenge minted before the lockout cannot redeem during
+    # it, even with the correct code - and a recovery code
+    # presented during the lockout is not spent.
+    assert (
+        _complete_login(
+            held_for_totp, code=pyotp.TOTP(secret).now()
+        ).status_code
+        == 429
+    )
+    assert (
+        _complete_login(held_for_recovery, recovery_code=codes[0]).status_code
+        == 429
+    )
+    assert (
+        RecoveryCode.objects.filter(
+            account=account, used_at__isnull=False
+        ).count()
+        == 0
+    )
+
+
+@pytest.mark.django_db
+def test_totp_code_replay_is_rejected():
+    account = _make_account(email="replay@example.com")
+    client = _auth_client(account)
+    secret, _ = _enable_two_step(client)
+    code = pyotp.TOTP(secret).now()
+    challenge = _login_challenge(email="replay@example.com")
+    assert _complete_login(challenge, code=code).status_code == 200
+    # The same code, still inside its validity window, on a fresh
+    # challenge: rejected as a replay, and the replay counts as a
+    # failed attempt.
+    challenge2 = _login_challenge(email="replay@example.com")
+    assert _complete_login(challenge2, code=code).status_code == 401
+    # A non-string code is a wrong code, not a server error.
+    assert _complete_login(challenge2, code=123456).status_code == 401
+    account.refresh_from_db()
+    assert account.two_step_failed_attempts == 2
+    # The next timestep's code is a fresh code and signs in, which
+    # also clears the failure the replay recorded.
+    next_code = pyotp.TOTP(secret).at(time.time() + 30)
+    assert _complete_login(challenge2, code=next_code).status_code == 200
+    account.refresh_from_db()
+    assert account.two_step_failed_attempts == 0
+
+
+@pytest.mark.django_db
+def test_successful_second_factor_clears_failure_counter(settings):
+    settings.TWO_STEP_MAX_FAILED_ATTEMPTS = 5
+    account = _make_account(email="clears@example.com")
+    client = _auth_client(account)
+    secret, _ = _enable_two_step(client)
+    wrong = _wrong_code(secret)
+    challenge = _login_challenge(email="clears@example.com")
+    for _ in range(4):
+        assert _complete_login(challenge, code=wrong).status_code == 401
+    assert (
+        _complete_login(challenge, code=pyotp.TOTP(secret).now()).status_code
+        == 200
+    )
+    account.refresh_from_db()
+    assert account.two_step_failed_attempts == 0
+    assert account.two_step_locked_until is None
+    # Four more failures after the success do not lock: without
+    # the reset, the first of them would have reached the cap.
+    challenge2 = _login_challenge(email="clears@example.com")
+    for _ in range(4):
+        assert _complete_login(challenge2, code=wrong).status_code == 401
+    next_code = pyotp.TOTP(secret).at(time.time() + 30)
+    assert _complete_login(challenge2, code=next_code).status_code == 200
+
+
+@pytest.mark.django_db
+def test_lockout_expiry_allows_sign_in_again(settings):
+    settings.TWO_STEP_MAX_FAILED_ATTEMPTS = 5
+    settings.TWO_STEP_LOCKOUT_SECONDS = 900
+    account = _make_account(email="expiry@example.com")
+    client = _auth_client(account)
+    secret, _ = _enable_two_step(client)
+    wrong = _wrong_code(secret)
+    challenge = _login_challenge(email="expiry@example.com")
+    for _ in range(5):
+        assert _complete_login(challenge, code=wrong).status_code == 401
+    login = APIClient().post(
+        "/api/auth/login/",
+        {"email": "expiry@example.com", "password": PASSWORD},
+        format="json",
+    )
+    assert login.status_code == 429
+    # The window lapses.
+    Account.objects.filter(pk=account.pk).update(
+        two_step_locked_until=timezone.now() - timedelta(seconds=1)
+    )
+    challenge2 = _login_challenge(email="expiry@example.com")
+    assert (
+        _complete_login(challenge2, code=pyotp.TOTP(secret).now()).status_code
+        == 200
+    )
+    account.refresh_from_db()
+    assert account.two_step_failed_attempts == 0
+    assert account.two_step_locked_until is None
+
+
+@pytest.mark.django_db
+def test_stale_failures_decay_instead_of_accumulating(settings):
+    """Isolated typos older than the lockout window do not add up
+    to a lockout."""
+    settings.TWO_STEP_MAX_FAILED_ATTEMPTS = 5
+    settings.TWO_STEP_LOCKOUT_SECONDS = 900
+    account = _make_account(email="decay@example.com")
+    client = _auth_client(account)
+    secret, _ = _enable_two_step(client)
+    wrong = _wrong_code(secret)
+    challenge = _login_challenge(email="decay@example.com")
+    for _ in range(4):
+        assert _complete_login(challenge, code=wrong).status_code == 401
+    Account.objects.filter(pk=account.pk).update(
+        two_step_last_failed_at=timezone.now() - timedelta(seconds=901)
+    )
+    challenge2 = _login_challenge(email="decay@example.com")
+    for _ in range(4):
+        assert _complete_login(challenge2, code=wrong).status_code == 401
+    assert (
+        _complete_login(challenge2, code=pyotp.TOTP(secret).now()).status_code
+        == 200
+    )
+
+
+@pytest.mark.django_db
+def test_disable_and_regenerate_are_gated_by_the_same_counter(settings):
+    """A stolen session token cannot guess the second factor at
+    the management endpoints either: failures there count toward
+    the same lockout, and the lockout refuses even the right code
+    there."""
+    settings.TWO_STEP_MAX_FAILED_ATTEMPTS = 5
+    account = _make_account(email="mgmt@example.com")
+    client = _auth_client(account)
+    secret, _ = _enable_two_step(client)
+    wrong = _wrong_code(secret)
+    for _ in range(3):
+        assert (
+            client.post(
+                "/api/auth/two-step/disable/", {"code": wrong}, format="json"
+            ).status_code
+            == 401
+        )
+    for _ in range(2):
+        assert (
+            client.post(
+                "/api/auth/two-step/recovery-codes/",
+                {"code": wrong},
+                format="json",
+            ).status_code
+            == 401
+        )
+    account.refresh_from_db()
+    assert account.two_step_locked_until > timezone.now()
+    assert (
+        client.post(
+            "/api/auth/two-step/disable/",
+            {"code": pyotp.TOTP(secret).now()},
+            format="json",
+        ).status_code
+        == 429
+    )
+    account.refresh_from_db()
+    assert account.two_step_enabled is True
 
 
 # ---------------------------------------------------------------------------
