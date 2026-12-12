@@ -20,7 +20,7 @@ exists.
 | G9 | No data-processing agreement (DPA) text or subprocessor contract record in the repository. DPA coverage for Stripe, Google, GoHighLevel, and cloud hosts is a matter for the operator's contracts. | Gap | `07-subprocessors.md`. |
 | G10 | Media files were served directly by Caddy with no authorization check. Stored files are now served by the API only after an authorization check (document owner, draft-token holder, signer session, or short-lived signed download link); there is no public media route. The only public stored file is a brand logo, which signers see in the ceremony. | Closed | `Caddyfile` (no `/media/*` file server); `backend/apps/signing/file_access.py`. |
 | G11 | Passkey-bound sessions are not implemented. The session model reserves `webauthn_credential_id` for future WebAuthn use; it is unused in v1. | Planned | `backend/apps/signing/models.py` (`webauthn_credential_id`, "Reserved for future passkey-bound sessions (WebAuthn). Unused in v1."). |
-| G12 | The Privacy Policy states data is "encrypted in transit (TLS) and at rest on our hosting infrastructure." For the hosted service that is the host's claim; for a self-hosted install, at-rest encryption is whatever the operator's disk provides (see G3). The policy wording does not distinguish the two. | Note (wording, not code) | `frontend/app/privacy/page.tsx` (section 4); `02-encryption.md`. |
+| G12 | The Privacy Policy section 4 now states that encryption at rest is provided by the hosting infrastructure, that the service is not end-to-end encrypted, and that the operator of the hosted service is technically able to access stored documents and witness photos, with access used only to operate, secure, and support the service. For a self-hosted install, at-rest encryption is whatever the operator's disk provides (see G3), and the policy states that a self-hoster is their own operator. | Closed (wording) | `frontend/app/privacy/page.tsx` (section 4); `02-encryption.md`. |
 | G13 | The audit chain is per session only. There is no cross-session or account-level chain, and reminders and expiry leave no audit events. | Gap (by design, stated in code) | `backend/apps/signing/models.py` (`SigningReminder` docstring); `backend/apps/signing/management/commands/cleanup_expired.py` ("Expiry is operational, not ceremonial, so no audit events are recorded"). |
 | G14 | No restore test has been performed as part of this pack, and no restore-test cadence is set. An untested backup is not a backup. | Gap | `06-backups.md`. |
 | G15 | Password-reset email states the link is valid 24 hours, and `PASSWORD_RESET_TIMEOUT` is now pinned to 86400 seconds, so the stated and actual validity windows match. | Closed | `backend/apps/accounts/views.py` (`password_reset` email text); `backend/config/settings.py` (`PASSWORD_RESET_TIMEOUT = 86400`). |
@@ -31,7 +31,7 @@ exists.
 
 ## Resolved by this pack
 
-G10, G15, G16, G17, and G18 are closed by fixes merged into
+G10, G12, G15, G16, G17, and G18 are closed by fixes merged into
 `main`; G1 is partially addressed (disclosure channel in place,
 incident response plan and breach notification procedure still
 missing), and G2 and G5 are partially addressed by structured
