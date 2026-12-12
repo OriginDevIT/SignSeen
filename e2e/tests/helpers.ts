@@ -61,28 +61,38 @@ export async function confirmSenderEmail(
   senderEmail: string,
 ): Promise<void> {
   const requestButton = page.getByRole("button", { name: "Email me a code" });
+  // A verified account's panel can flash before the account loads;
+  // if Send is already enabled, no confirmation is needed.
+  const sendButton = page.getByRole("button", { name: "Send document" });
   if ((await requestButton.count()) === 0) return;
-  await requestButton.click();
-  const msg = await waitForMail(
-    `to:${senderEmail}`,
-    (m) => m.Subject.startsWith("Confirm your email to send:"),
-  );
-  // waitForMail returns the first match; a reused sender address may
-  // hold older codes, so prefer the newest confirmation message.
+  if (await sendButton.isEnabled().catch(() => false)) return;
+  // A reused sender address may already hold older codes; only a
+  // message that arrives after this click carries the live code.
   const api = await request.newContext();
-  const res = await api.get(
-    `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:${senderEmail}`)}`,
-  );
-  const data = await res.json();
-  const confirmations = (data.messages ?? []).filter((m: { Subject: string }) =>
-    m.Subject.startsWith("Confirm your email to send:"),
-  );
-  confirmations.sort(
-    (a: { Created?: string }, b: { Created?: string }) =>
-      String(b.Created ?? "").localeCompare(String(a.Created ?? "")),
-  );
-  const newest = confirmations[0] ?? msg;
-  const body = await mailBody(newest.ID);
+  const search = async () => {
+    const res = await api.get(
+      `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:${senderEmail}`)}`,
+    );
+    const data = await res.json();
+    return (data.messages ?? []).filter((m: { Subject: string }) =>
+      m.Subject.startsWith("Confirm your email to send:"),
+    );
+  };
+  const before = new Set((await search()).map((m: { ID: string }) => m.ID));
+  await requestButton.click();
+  let fresh: { ID: string } | undefined;
+  await expect
+    .poll(
+      async () => {
+        fresh = (await search()).find(
+          (m: { ID: string }) => !before.has(m.ID),
+        );
+        return fresh?.ID ?? null;
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBeNull();
+  const body = await mailBody(fresh!.ID);
   const match = body.match(/code is: (\d{6})/);
   expect(match).not.toBeNull();
   await page.getByPlaceholder("6-digit code").fill(match![1]);
