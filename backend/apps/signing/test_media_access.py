@@ -271,3 +271,43 @@ def test_brand_logo_is_public_and_other_files_are_not(tmp_path):
         )
         # The stored media path itself has no route.
         assert APIClient().get(f"/media/{owner.brand_logo.name}").status_code == 404
+
+
+@pytest.mark.django_db
+def test_browser_navigation_to_file_urls_gets_json_errors_not_500(tmp_path):
+    # A browser pasting a download URL without its token sends
+    # Accept: text/html. The JSON-only renderer must answer the
+    # same 403/404 JSON as an API client, never a 500 from the
+    # browsable-API template this project does not configure.
+    import uuid
+
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        doc = _document(owner=owner)
+        session = _session(doc)
+        html = {"HTTP_ACCEPT": "text/html,application/xhtml+xml,*/*;q=0.8"}
+        cases = [
+            (f"/api/documents/{doc.id}/files/signed/", 403),
+            (f"/api/documents/{doc.id}/files/original/", 403),
+            (f"/api/documents/{uuid.uuid4()}/files/signed/", 404),
+            (f"/api/documents/{doc.id}/files/bogus/", 404),
+            (
+                f"/api/documents/{doc.id}/sessions/{session.id}"
+                "/evidence/photo/",
+                403,
+            ),
+            (
+                f"/api/documents/{doc.id}/sessions/{uuid.uuid4()}"
+                "/evidence/photo/",
+                404,
+            ),
+            (
+                f"/api/documents/{doc.id}/sessions/{session.id}"
+                "/evidence/bogus/",
+                404,
+            ),
+        ]
+        for url, expected in cases:
+            response = APIClient().get(url, **html)
+            assert response.status_code == expected, url
+            assert response["Content-Type"].startswith("application/json")

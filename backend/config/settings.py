@@ -341,6 +341,13 @@ else:
 AUTH_USER_MODEL = "accounts.Account"
 
 REST_FRAMEWORK = {
+    # JSON only: this is a JSON API, and the default browsable-API
+    # renderer needs template configuration this project does not
+    # carry - a browser navigating straight to an API URL (Accept:
+    # text/html) otherwise 500s instead of returning the JSON error.
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+    ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "apps.core.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
