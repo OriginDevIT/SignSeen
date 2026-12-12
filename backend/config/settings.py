@@ -176,7 +176,7 @@ EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS = _env_int(
 # account matching sender_email confirms control of the address with
 # a code emailed to it before signing links are sent. The code lives
 # this long, allows this many wrong guesses, and code requests are
-# capped per document and per client address inside the window.
+# capped per document and per sender address inside the window.
 SENDER_VERIFICATION_CODE_TTL_SECONDS = _env_int(
     "SENDER_VERIFICATION_CODE_TTL_SECONDS", 900
 )

@@ -379,7 +379,7 @@ likely to change appear in `.env.prod.example` and
 | `EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS` | `3600` | Resend limit window in seconds. |
 | `SENDER_VERIFICATION_CODE_TTL_SECONDS` | `900` (15 minutes) | How long an anonymous-sender confirmation code stays valid. |
 | `SENDER_VERIFICATION_MAX_ATTEMPTS` | `5` | Wrong confirmation-code guesses allowed before the code is burned. |
-| `SENDER_VERIFICATION_REQUEST_MAX` | `5` | Confirmation codes that may be requested per document, sender address, and client address inside the window below, then HTTP 429. |
+| `SENDER_VERIFICATION_REQUEST_MAX` | `5` | Confirmation codes that may be requested per document and sender address inside the window below, then HTTP 429. |
 | `SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS` | `3600` | Confirmation-code request limit window in seconds. |
 | `LOGIN_MAX_FAILED_ATTEMPTS` | `10` | Failed logins allowed per email plus resolved client address inside the window below, then HTTP 429. |
 | `LOGIN_FAILURE_WINDOW_SECONDS` | `900` | Login failure window in seconds. |

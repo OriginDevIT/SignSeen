@@ -47,7 +47,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.authentication import OptionalTokenAuthentication
-from apps.core.client_ip import client_ip
 from apps.webhooks.events import emit_event_after_commit
 
 from .file_access import (
@@ -936,9 +935,12 @@ def request_sender_verification(request, doc_id):
         return Response({"status": "sender email already verified"})
     window = settings.SENDER_VERIFICATION_REQUEST_WINDOW_SECONDS
     limit = settings.SENDER_VERIFICATION_REQUEST_MAX
+    # Per document and per sender address. No per-client-address
+    # cap: shared egress (office NAT, test stacks) would throttle
+    # unrelated senders, and the address cap already bounds mail
+    # sent to any one inbox.
     keys = [
         f"sender-verify-request:doc:{doc.id}",
-        f"sender-verify-request:ip:{client_ip(request)}",
         f"sender-verify-request:email:{doc.sender_email.strip().lower()}",
     ]
     counts = [cache.get(key, 0) for key in keys]

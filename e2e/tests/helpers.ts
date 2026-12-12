@@ -67,7 +67,22 @@ export async function confirmSenderEmail(
     `to:${senderEmail}`,
     (m) => m.Subject.startsWith("Confirm your email to send:"),
   );
-  const body = await mailBody(msg.ID);
+  // waitForMail returns the first match; a reused sender address may
+  // hold older codes, so prefer the newest confirmation message.
+  const api = await request.newContext();
+  const res = await api.get(
+    `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:${senderEmail}`)}`,
+  );
+  const data = await res.json();
+  const confirmations = (data.messages ?? []).filter((m: { Subject: string }) =>
+    m.Subject.startsWith("Confirm your email to send:"),
+  );
+  confirmations.sort(
+    (a: { Created?: string }, b: { Created?: string }) =>
+      String(b.Created ?? "").localeCompare(String(a.Created ?? "")),
+  );
+  const newest = confirmations[0] ?? msg;
+  const body = await mailBody(newest.ID);
   const match = body.match(/code is: (\d{6})/);
   expect(match).not.toBeNull();
   await page.getByPlaceholder("6-digit code").fill(match![1]);
