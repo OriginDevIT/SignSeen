@@ -48,6 +48,7 @@ test("billing checkout: 4242 card -> return -> signed webhook -> Premium", async
   const password = "e2e-password-1234";
 
   await page.goto("/signup");
+  await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
