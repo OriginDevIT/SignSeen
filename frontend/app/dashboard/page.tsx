@@ -576,6 +576,12 @@ export default function DashboardPage() {
             your documents are kept. Resume any time.
           </p>
         )}
+        {!account.email_verified && (
+          <p style={{ margin: "0.75rem 0 0", opacity: 0.75 }}>
+            Verify your email to see documents you have signed here -
+            check your inbox for the verification link.
+          </p>
+        )}
         {billingMsg && (
           <p style={{ color: "#b91c1c", margin: "0.75rem 0 0" }}>{billingMsg}</p>
         )}
