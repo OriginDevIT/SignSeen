@@ -5,8 +5,11 @@ sign on your phone, snap a photo.
 
 Every signature ships with a tamper-evident audit trail: document hash,
 server-side timestamp, device session evidence, and an optional photo of the
-signer. ESIGN/UETA-compliant. No accounts for signers, no per-envelope fees,
-no certificates to install.
+signer. SignSeen is designed to support signatures under laws such as the
+U.S. ESIGN Act and UETA - simple electronic signatures, not qualified or
+advanced signatures, and not legal advice: whether an electronic signature
+is valid for a given document or jurisdiction is for the parties to confirm.
+No accounts for signers, no per-envelope fees, no certificates to install.
 
 ## Why
 

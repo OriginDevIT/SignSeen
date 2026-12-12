@@ -93,7 +93,24 @@ An SSO sign-in for an existing password account links to that
 account - same id, tier, and document library - instead of
 creating a duplicate, exactly like Google sign-in. The (provider,
 subject) link is then recorded, so later sign-ins resolve to the
-same account. Two cases are refused rather than guessed at:
+same account.
+
+One case changes the existing account. If the account's email
+address is not yet verified, its password was set without proof
+of control of the inbox, so an SSO sign-in that proves control
+of the address adopts the account: the existing password is made
+unusable, every existing session token for the account is
+deleted, and the address is marked verified. The sign-in then
+continues as normal - a fresh session token is issued, after the
+two-step check below when two-step authentication is on. The
+account holder can set a new password later through the normal
+password-reset email, unless enforcement is on. Google sign-in
+adopts an unverified password account the same way. An account
+whose email address is already verified is unchanged: a password
+the verified owner set stays valid, and existing session tokens
+are kept.
+
+Two cases are refused rather than guessed at:
 
 - The provider asserts a different email for an already-linked
   subject (an email reassigned at the provider must not take over
