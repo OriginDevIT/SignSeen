@@ -66,11 +66,25 @@ Edit `.env.prod`:
 | `POSTGRES_PASSWORD` | Long random password for the bundled Postgres. |
 | `DJANGO_SECRET_KEY` | Generate: `python3 -c "import secrets; print(secrets.token_urlsafe(50))"` |
 | `FRONTEND_URL` | `https://<DOMAIN>` - used in signing/reset/status links in emails. |
-| `EMAIL_*` | An SMTP account for signed-copy delivery and password resets. Without it, mail is logged to the API console and **signers will not receive copies**. |
+| `EMAIL_*` | An SMTP account for email verification, signed-copy delivery, and password resets. Without it, mail is logged to the API console and **signers will not receive copies**. See the email verification note below. |
 | `STRIPE_*` | Optional. Leave blank to run free-tier only. For premium: a secret key, a publishable key, one Price ID per plan (monthly/annual), and a webhook signing secret - register the webhook endpoint `https://<DOMAIN>/api/billing/webhook/` in the Stripe dashboard. |
 | `GOOGLE_OAUTH_CLIENT_ID` / `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Optional Google sign-in (same client ID in both). |
 | `NEXT_PUBLIC_GHL_CHAT_WIDGET_ID` | Optional GoHighLevel support-chat widget. |
 | `PREMIUM_STORAGE_BYTES` | Premium storage cap (default 5 GB). |
+
+**Email verification requires working SMTP.** New password accounts
+start unverified and verify through a link sent by email. With the
+default console email backend (no `EMAIL_HOST` configured) that link
+only reaches the API server log, so nobody can verify. Until an
+account's email is verified, document claiming does not run - owner-less
+documents sent from that address stay unclaimed - and the
+signed-documents archive does not unlock: documents signed with that
+address are not listed for the account, and signer archive access
+requires a verified email. Configure real SMTP (`EMAIL_BACKEND` set to
+the SMTP backend, plus `EMAIL_HOST` and credentials) before opening
+signups, and confirm a verification email arrives end to end. Accounts
+created through Google sign-in or SSO start verified, because the
+provider asserts the address.
 
 ## 3. Launch
 
@@ -107,8 +121,8 @@ cron on the host (times are examples):
 
 The Terms promise account holders are emailed at least 14 days before
 material changes take effect. When new terms are posted, run this once
-from the host (not on a schedule) with the new version — the "last
-updated" date — and the date the new terms take effect, at least 14
+from the host (not on a schedule) with the new version - the "last
+updated" date - and the date the new terms take effect, at least 14
 days out. The notice is recorded, so re-running it for the same version
 never re-sends:
 
@@ -256,3 +270,108 @@ header: Caddy cannot distinguish a forged header from a
 Cloudflare-set one, and its matcher keys on the header's presence
 to rebuild `X-Forwarded-For`, so the app-level flag is the
 enforcement point.
+
+## 9. Settings reference
+
+Every environment variable the backend reads, with its default when
+unset or blank. A blank integer or flag value means "use the default",
+so copied examples and compose passthroughs can leave entries empty.
+Flags take `1` for on and `0` for off. Only the entries an operator is
+likely to change appear in `.env.prod.example` and
+`.env.staging.example`; the tuning limits below live here only.
+
+### Core and security
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | development-only value | Required with `DJANGO_DEBUG=0`: a generated secret of at least 32 characters, or the app refuses to start. |
+| `DJANGO_DEBUG` | `1` | Set to `0` in production (the prod overlay does). |
+| `DJANGO_ALLOWED_HOSTS` | `*` | Comma-separated hostnames. The wildcard is refused with `DJANGO_DEBUG=0`. |
+| `DJANGO_BEHIND_TLS_PROXY` | `0` | Set to `1` behind a TLS-terminating proxy so `X-Forwarded-Proto` is trusted. |
+| `TRUST_CF_CONNECTING_IP` | `0` | Honour `CF-Connecting-IP` for rate limiting. See section 8. |
+| `DJANGO_SECURE_COOKIES` | on when `DJANGO_DEBUG=0` | Secure session/CSRF cookies. Set to `0` only for an http-only deployment. |
+| `DJANGO_SECURE_SSL_REDIRECT` | on when `DJANGO_DEBUG=0` | Redirect HTTP to HTTPS. Set to `0` only for an http-only deployment. |
+| `DJANGO_HSTS_SECONDS` | `0` with debug on, `31536000` with debug off | HSTS lifetime in seconds, subdomains included while above zero. Set to `0` for an http-only deployment. |
+| `DJANGO_HSTS_PRELOAD` | `0` | Adds the HSTS preload directive. Off by default: preload is hard to undo and needs a separate submission. Enable only after that submission. |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated browser origins allowed to call the API. Same-origin deployments do not need it. |
+| `FRONTEND_URL` | `http://localhost:3000` | Public base URL of the web app, used to build signing, reset, and verification links. |
+| `DATABASE_URL` | unset (SQLite file) | Postgres connection URL. The compose stacks set it. |
+| `REDIS_URL` | unset (per-process cache) | Shared cache for the rate limiters. Set it whenever more than one API worker runs, or each worker counts separately. |
+| `URL_FETCH_ALLOW_PRIVATE` | `0` | Disables the SSRF guard on URL intake. Local development only; never set in production. |
+| `URL_RENDER_TIMEOUT_SECONDS` | `60` | Overall bound on rendering a web page to PDF at intake. |
+| `ENABLE_E2E_FIXTURES` | `0` | Test stack only: gates the seed command that creates known-password test accounts. Never set in production. |
+
+### Accounts, verification, and rate limits
+
+| Variable | Default | Notes |
+|---|---|---|
+| `AUTH_TOKEN_MAX_AGE_SECONDS` | `2592000` (30 days) | Absolute session token lifetime from creation, with no sliding renewal. An expired token answers 401 and is deleted; signing in again mints a fresh one. |
+| `EMAIL_VERIFICATION_TIMEOUT_SECONDS` | `86400` (24 hours) | How long a signed email verification link stays valid. |
+| `EMAIL_VERIFICATION_RESEND_MAX` | `5` | Verification email resends allowed per account inside the window below, then HTTP 429. |
+| `EMAIL_VERIFICATION_RESEND_WINDOW_SECONDS` | `3600` | Resend limit window in seconds. |
+| `LOGIN_MAX_FAILED_ATTEMPTS` | `10` | Failed logins allowed per email plus resolved client address inside the window below, then HTTP 429. |
+| `LOGIN_FAILURE_WINDOW_SECONDS` | `900` | Login failure window in seconds. |
+| `LOGIN_MAX_FAILED_ATTEMPTS_PER_EMAIL` | `50` | Higher failed-login cap per email across all addresses, inside the same window. |
+| `PASSWORD_RESET_MAX_PER_IP_EMAIL` | `5` | Password reset requests allowed per resolved client address plus email inside the window below. |
+| `PASSWORD_RESET_MAX_PER_EMAIL` | `10` | Password reset requests allowed per email inside the window below. |
+| `PASSWORD_RESET_RATE_WINDOW_SECONDS` | `3600` | Password reset limit window in seconds. |
+| `SIGNUP_MAX_PER_IP_EMAIL` | `10` | Signup attempts allowed per resolved client address plus email inside the window below. |
+| `SIGNUP_RATE_WINDOW_SECONDS` | `3600` | Signup limit window in seconds. |
+| `VERIFY_RATE_LIMIT_ENABLED` | `1` | Public document verification rate limiter (1 per minute, 7 per hour per resolved client address). The end-to-end test stack disables it. |
+| `API_KEY_RATE_LIMIT_MINUTE` | `100` | Public API requests allowed per API key per minute, then HTTP 429. |
+| `API_KEY_RATE_LIMIT_HOUR` | `5000` | Public API requests allowed per API key per hour, then HTTP 429. |
+
+### Email
+
+| Variable | Default | Notes |
+|---|---|---|
+| `EMAIL_BACKEND` | console backend | Set to `django.core.mail.backends.smtp.EmailBackend` for real delivery. The console default only logs mail; see the verification note in section 2. |
+| `EMAIL_HOST` | blank | SMTP server hostname. |
+| `EMAIL_PORT` | `587` | SMTP server port. |
+| `EMAIL_HOST_USER` | blank | SMTP username. |
+| `EMAIL_HOST_PASSWORD` | blank | SMTP password. |
+| `EMAIL_USE_TLS` | `1` | STARTTLS for the SMTP connection. |
+| `DEFAULT_FROM_EMAIL` | `SignSeen <hello@getsignseen.com>` | From address for transactional mail. A blank value falls back to the default. |
+
+### Billing and storage
+
+| Variable | Default | Notes |
+|---|---|---|
+| `STRIPE_SECRET_KEY` | blank | Blank runs free-tier only; billing endpoints answer 503. |
+| `STRIPE_PUBLISHABLE_KEY` | blank | Stripe publishable key for checkout. |
+| `STRIPE_PRICE_ID` | blank | Legacy monthly Price ID, used when `STRIPE_PRICE_ID_MONTHLY` is blank. |
+| `STRIPE_PRICE_ID_MONTHLY` | blank | Monthly premium Price ID. |
+| `STRIPE_PRICE_ID_ANNUAL` | blank | Annual premium Price ID. |
+| `STRIPE_WEBHOOK_SECRET` | blank | Signing secret for the Stripe webhook endpoint. |
+| `BILLING_SUSPENSION_DAYS` | `180` | Days a payment-failed premium account stays suspended before it expires (enforced by `enforce_billing_lifecycle`). |
+| `BILLING_PURGE_DAYS` | `180` | Days an expired account's stored documents are kept before they are purged. |
+| `PREMIUM_STORAGE_BYTES` | `5368709120` (5 GB) | Premium storage cap in bytes. |
+
+### Sign-in providers, two-step, and webhooks
+
+| Variable | Default | Notes |
+|---|---|---|
+| `GOOGLE_OAUTH_CLIENT_ID` | blank | Enables Google sign-in. Blank answers 503 on the Google endpoint. The web app takes the same ID as `NEXT_PUBLIC_GOOGLE_CLIENT_ID`. |
+| `SSO_ENCRYPTION_KEY` | blank (derived from `DJANGO_SECRET_KEY`) | Fernet key encrypting stored OIDC client secrets. See docs/single-sign-on.md. |
+| `SSO_STATE_TTL_SECONDS` | `600` | How long an SSO sign-in attempt may take between redirect and callback. |
+| `SSO_HTTP_TIMEOUT_SECONDS` | `10` | Bound on each request to the identity provider (discovery, JWKS, code exchange). |
+| `TWO_STEP_CHALLENGE_TTL_SECONDS` | `600` | Lifetime of a two-step sign-in challenge token. See docs/two-step-authentication.md. |
+| `TWO_STEP_MAX_CHALLENGE_ATTEMPTS` | `5` | Second-factor attempts allowed per challenge before it is invalidated. |
+| `TWO_STEP_ENCRYPTION_KEY` | blank (derived from `DJANGO_SECRET_KEY`) | Fernet key encrypting stored TOTP secrets. |
+| `WEBHOOK_DELIVERY_TIMEOUT` | `5` | Seconds a webhook receiver has to answer an attempt. See docs/webhooks.md. |
+| `WEBHOOK_MAX_CONSECUTIVE_FAILURES` | `5` | Failed deliveries in a row before an endpoint is auto-disabled. |
+| `WEBHOOK_MAX_ATTEMPTS` | `6` | Total attempts per delivery (1 initial plus retries with backoff). |
+| `WEBHOOK_ENCRYPTION_KEY` | blank (derived from `DJANGO_SECRET_KEY`) | Fernet key encrypting stored webhook signing secrets. |
+| `WEBHOOK_DELIVERY_ASYNC` | `1` | First delivery attempts run off-request. Set to `0` for synchronous first attempts. |
+
+### Command-only variables
+
+These are read by management commands or the framework, not by the
+running API as settings. Do not add them to a deployment environment
+expecting a runtime effect.
+
+| Variable | Read by | Notes |
+|---|---|---|
+| `SSO_CLIENT_SECRET` | `configure_sso_provider` command | One-time input for that command run, as an alternative to `--client-secret`. The stored secret lives encrypted in the database. |
+| `SIGNSEEN_API_KEY` | `mcp_server` command | API key for the local MCP server process. See docs/mcp-server.md. |
+| `DJANGO_SETTINGS_MODULE` | Django itself | Standard framework variable naming the settings module. The entry points default it to `config.settings`; operators do not set it. |
