@@ -100,6 +100,7 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   const events = await eventsRes.json();
   expect(events.chain_valid).toBe(true);
   expect(events.events.map((e: { event_type: string }) => e.event_type)).toEqual([
+    "sender.email_verified",
     "session.created",
     "signing.viewed",
     "signature.submitted",
