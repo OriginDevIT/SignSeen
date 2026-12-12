@@ -13,6 +13,24 @@ describe("Privacy page tracking-link disclosure (#188)", () => {
   });
 });
 
+describe("Privacy page operator-access disclosure (#375)", () => {
+  it("states the encryption limits and operator access plainly", () => {
+    const html = renderToString(<PrivacyPage />);
+    expect(html).toContain(
+      "encryption at rest provided by that infrastructure; this is not application-level encryption, and SignSeen is not end-to-end encrypted"
+    );
+    expect(html).toContain(
+      "the operator of the hosted service is technically able to access stored documents and witness photos"
+    );
+    expect(html).toContain(
+      "that access is used only to operate, secure, and support the service. Documents are never sold or reviewed for any other purpose"
+    );
+    expect(html).toContain(
+      "self-hosting the open-source software makes you your own operator"
+    );
+  });
+});
+
 describe("Privacy page Google sign-in disclosure (#209)", () => {
   it("says Google sign-in provides the verified email and, for a new account, the name", () => {
     const html = renderToString(<PrivacyPage />);

@@ -172,17 +172,26 @@ export default function PrivacyPage() {
 
       <h2>4. How we protect it</h2>
       <p>
-        Data is encrypted in transit (TLS), and stored data sits on
-        hosting infrastructure with encryption at rest. Audit events are
-        hash-chained so tampering with the record is detectable. Access
-        to production systems is restricted to the operator. Passwords
-        are stored only as salted hashes, API keys only as hashes, and
-        signing links use unguessable tokens. Two-step authenticator
-        secrets, single sign-on client secrets, and webhook signing
-        secrets are stored encrypted, and recovery codes are stored
-        hashed. No system is perfectly secure, and we do not promise
-        absolute security - but the protections above are implemented
-        in the service itself, not just promised here.
+        Data is encrypted in transit (TLS). Stored data sits on hosting
+        infrastructure with encryption at rest provided by that
+        infrastructure; this is not application-level encryption, and
+        SignSeen is not end-to-end encrypted. That means the operator
+        of the hosted service is technically able to access stored
+        documents and witness photos. Access to production systems is
+        restricted to the operator, and that access is used only to
+        operate, secure, and support the service. Documents are never
+        sold or reviewed for any other purpose. If you need sole
+        control over stored documents and witness photos, self-hosting
+        the open-source software makes you your own operator, as noted
+        above. Audit events are hash-chained so tampering with the
+        record is detectable. Passwords are stored only as salted
+        hashes, API keys only as hashes, and signing links use
+        unguessable tokens. Two-step authenticator secrets, single
+        sign-on client secrets, and webhook signing secrets are stored
+        encrypted, and recovery codes are stored hashed. No system is
+        perfectly secure, and we do not promise absolute security -
+        but the protections above are implemented in the service
+        itself, not just promised here.
       </p>
 
       <h2>5. How long we keep it</h2>
