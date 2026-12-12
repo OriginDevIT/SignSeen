@@ -7,7 +7,7 @@
 # and flatbuffers and protobuf are requirements of onnxruntime. The
 # pins stay so transitive versions are exact rather than floating.
 asgiref==3.12.1
-brotli==1.2.0
+brotli==1.2.1
 cffi==2.1.1
 cryptography==50.0.2
 cssselect2==0.10.1
