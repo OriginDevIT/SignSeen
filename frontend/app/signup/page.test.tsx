@@ -73,12 +73,10 @@ describe("SignupPage plan choice (#173)", () => {
     });
   });
 
-  it("Free (default) creates the account and routes to the dashboard without checkout", async () => {
+  it("Free creates the account and routes to the dashboard without checkout", async () => {
     const { useRouter } = await import("next/navigation");
     render(<SignupPage />);
-    expect(
-      screen.getByRole("radio", { name: /Free/ }),
-    ).toHaveProperty("checked", true);
+    fireEvent.click(screen.getByRole("radio", { name: "Free" }));
 
     await fillAndSubmit();
 
@@ -97,7 +95,7 @@ describe("SignupPage plan choice (#173)", () => {
   it("Premium annual calls startCheckout('annual') and navigates to Stripe", async () => {
     render(<SignupPage />);
     fireEvent.click(
-      screen.getByRole("radio", { name: /Premium - \$50\/yr/ }),
+      screen.getByRole("radio", { name: /Premium - \$50\/year \(16\.67% discount\)/ }),
     );
     expect(
       screen.getByRole("button", {
@@ -116,7 +114,7 @@ describe("SignupPage plan choice (#173)", () => {
   it("Premium monthly calls startCheckout('monthly')", async () => {
     render(<SignupPage />);
     fireEvent.click(
-      screen.getByRole("radio", { name: /Premium - \$5\/mo/ }),
+      screen.getByRole("radio", { name: /Premium - \$5\/month/ }),
     );
 
     await fillAndSubmit();
@@ -127,20 +125,29 @@ describe("SignupPage plan choice (#173)", () => {
     expect(navigatedTo).toBe("https://checkout.stripe.test/session-1");
   });
 
-  it("frames the free plan as no monthly limit, one pending at a time (#205)", () => {
+  it("shows short plan labels, annual by default, and comparison boxes", () => {
     render(<SignupPage />);
+    expect(screen.getByRole("radio", { name: "Free" })).toBeTruthy();
     expect(
       screen.getByRole("radio", {
-        name: /Free - no monthly limit, one document pending at a time/,
+        name: "Premium - $50/year (16.67% discount)",
       }),
+    ).toHaveProperty("checked", true);
+    expect(
+      screen.getByRole("radio", { name: "Premium - $5/month" }),
     ).toBeTruthy();
+    expect(screen.getByText("1 document pending at a time")).toBeTruthy();
+    expect(
+      screen.getByText("20 signers per document, sequential or parallel"),
+    ).toBeTruthy();
+    expect(screen.getByText("No attribution mark")).toBeTruthy();
   });
 
   it("a failed checkout keeps the free account and shows the error", async () => {
     vi.mocked(startCheckout).mockRejectedValue(new Error("Checkout failed"));
     render(<SignupPage />);
     fireEvent.click(
-      screen.getByRole("radio", { name: /Premium - \$50\/yr/ }),
+      screen.getByRole("radio", { name: /Premium - \$50\/year \(16\.67% discount\)/ }),
     );
 
     await fillAndSubmit();

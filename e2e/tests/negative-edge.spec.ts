@@ -136,6 +136,7 @@ test("second pending doc, account: the limit is keyed on email, not account", as
   // Fresh account with this email, then an anonymous send with the
   // same email, then a logged-in send: still the 409.
   await page.goto("/signup");
+  await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
