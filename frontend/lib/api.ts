@@ -172,6 +172,8 @@ export interface SessionInfo {
   /** True while an earlier signer in the sequence has not signed. */
   waiting: boolean;
   branding: SessionBranding;
+  /** Sender-set signing deadline, null when none was set. */
+  signing_deadline: string | null;
   expires_at: string;
   created_at: string;
   signing_url: string | null;

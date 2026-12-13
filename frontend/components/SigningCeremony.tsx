@@ -723,6 +723,18 @@ export default function SigningCeremony({
         <section style={{ display: "grid", gap: "1rem" }}>
           <h1 style={{ margin: 0, fontSize: "1.6rem" }}>{session.document_title}</h1>
           {session.signer_name && <p style={{ margin: 0, opacity: 0.7 }}>Prepared for {session.signer_name}</p>}
+          {session.signing_deadline && (
+            <p style={{ margin: 0, fontWeight: 600 }}>
+              Please sign by{" "}
+              {new Date(session.signing_deadline).toLocaleDateString(undefined, {
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+                timeZone: "UTC",
+              })}
+              .
+            </p>
+          )}
           <p style={{ opacity: 0.7 }}>
             {photoRequired
               ? "Review the document, then sign with your finger or mouse and snap a quick photo as a witness. No account needed."
