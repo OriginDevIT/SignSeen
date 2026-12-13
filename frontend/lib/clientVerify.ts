@@ -310,33 +310,114 @@ function pageOrder(objects: Map<number, PdfObject>): number[] {
   return order;
 }
 
-/** Inflate a FlateDecode stream, or return raw bytes when the
- * stream has no filter. Any other filter is unsupported. */
+/** Decode an ASCII85Decode stream: groups of five printable
+ * characters (! to u) carry four bytes, `z` is four zero bytes,
+ * whitespace is ignored, and a short final group is padded with
+ * `u`. The Adobe `<~` / `~>` framing is optional in PDF. */
+function decodeAscii85(stream: Uint8Array): Uint8Array {
+  const text = new TextDecoder("latin1").decode(stream);
+  const out: number[] = [];
+  let group: number[] = [];
+  const flush = (count: number) => {
+    let value = 0;
+    for (let i = 0; i < 5; i += 1) {
+      value = value * 85 + (group[i] ?? 84);
+    }
+    const bytes = [
+      (value >>> 24) & 0xff,
+      (value >>> 16) & 0xff,
+      (value >>> 8) & 0xff,
+      value & 0xff,
+    ];
+    out.push(...bytes.slice(0, count));
+    group = [];
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "~") break;
+    if (c === "<" && text[i + 1] === "~") {
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(c)) continue;
+    if (c === "z" && group.length === 0) {
+      out.push(0, 0, 0, 0);
+      continue;
+    }
+    const code = text.charCodeAt(i) - 33;
+    if (code < 0 || code > 84) {
+      throw new UnsupportedPdfError(
+        "This file's structure could not be read on this device.",
+      );
+    }
+    group.push(code);
+    if (group.length === 5) flush(4);
+  }
+  if (group.length === 1) {
+    throw new UnsupportedPdfError(
+      "This file's structure could not be read on this device.",
+    );
+  }
+  if (group.length > 1) flush(group.length - 1);
+  return new Uint8Array(out);
+}
+
+/** Decode an ASCIIHexDecode stream: hex pairs, whitespace
+ * ignored, `>` ends the data, an odd final digit pads with 0. */
+function decodeAsciiHex(stream: Uint8Array): Uint8Array {
+  const text = new TextDecoder("latin1").decode(stream);
+  const hex = text.split(">")[0].replace(/\s+/g, "");
+  const padded = hex.length % 2 ? `${hex}0` : hex;
+  const out = new Uint8Array(padded.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(padded.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/** Apply a stream's filter chain in order, or return raw bytes
+ * when the stream has no filter. FlateDecode, ASCII85Decode, and
+ * ASCIIHexDecode are supported - original-document pages commonly
+ * arrive as ASCII85+Flate, and one such page must not block the
+ * whole check. Any other filter is unsupported. */
 async function inflate(stream: Uint8Array, dict: string): Promise<Uint8Array> {
   const filter = dict.match(/\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/);
   const name = filter ? filter[1] : "";
   if (!name) return stream;
-  const filters = name
-    .replace(/[\[\]]/g, " ")
-    .split(/\s+/)
-    .filter((f) => f.startsWith("/"));
-  const supported = filters.length > 0 && filters.every((f) => f === "/FlateDecode");
+  // Filter names may be packed with no whitespace between them
+  // ([/ASCII85Decode/FlateDecode]), so match each name directly.
+  const filters = name.match(/\/[A-Za-z0-9]+/g) ?? [];
+  const supported =
+    filters.length > 0 &&
+    filters.every((f) =>
+      ["/FlateDecode", "/ASCII85Decode", "/ASCIIHexDecode"].includes(f),
+    );
   if (!supported) {
     throw new UnsupportedPdfError(
       "This file uses a compression this device cannot read - " +
         "try the upload check instead.",
     );
   }
-  if (typeof DecompressionStream === "undefined") {
-    throw new UnsupportedPdfError(
-      "This browser cannot decompress this file on this device.",
-    );
+  let data = stream;
+  for (const f of filters) {
+    if (f === "/ASCII85Decode") {
+      data = decodeAscii85(data);
+    } else if (f === "/ASCIIHexDecode") {
+      data = decodeAsciiHex(data);
+    } else {
+      if (typeof DecompressionStream === "undefined") {
+        throw new UnsupportedPdfError(
+          "This browser cannot decompress this file on this device.",
+        );
+      }
+      const ds = new DecompressionStream("deflate");
+      const out = await new Response(
+        new Blob([data as unknown as BlobPart]).stream().pipeThrough(ds),
+      ).arrayBuffer();
+      data = new Uint8Array(out);
+    }
   }
-  const ds = new DecompressionStream("deflate");
-  const out = await new Response(
-    new Blob([stream as unknown as BlobPart]).stream().pipeThrough(ds),
-  ).arrayBuffer();
-  return new Uint8Array(out);
+  return data;
 }
 
 /** Pull the printable text out of a content stream: each

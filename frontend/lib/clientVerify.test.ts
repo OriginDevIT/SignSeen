@@ -201,6 +201,47 @@ describe("extractPdfPages on hand-built PDFs", () => {
     expect(parseCertificateSections(pages)).toHaveLength(1);
   });
 
+  it("reads ASCII85Decode+FlateDecode streams with packed filter names", async () => {
+    // Original-document pages from common producers carry content
+    // streams filtered [/ASCII85Decode/FlateDecode] - names packed
+    // with no whitespace. One such page must not block the check.
+    const plain = deflateSync(
+      `BT (SIGNATURE CERTIFICATE) Tj (Signer: Jane) Tj ` +
+        `(Document ID: ${DOC_ID}) Tj ` +
+        "(Session ID: 22222222-2222-2222-2222-222222222222) Tj " +
+        `(Audit seal: ${SEAL}) Tj ET`,
+    );
+    const ascii85 = (data: Uint8Array): Uint8Array => {
+      let out = "";
+      for (let i = 0; i < data.length; i += 4) {
+        const chunk = data.slice(i, i + 4);
+        if (chunk.length === 4 && chunk.every((b) => b === 0)) {
+          out += "z";
+          continue;
+        }
+        let value = 0;
+        for (let j = 0; j < 4; j += 1) value = value * 256 + (chunk[j] ?? 0);
+        let encoded = "";
+        for (let j = 0; j < 5; j += 1) {
+          encoded = String.fromCharCode((value % 85) + 33) + encoded;
+          value = Math.floor(value / 85);
+        }
+        out += encoded.slice(0, chunk.length + 1);
+      }
+      return new TextEncoder().encode(`${out}~>`);
+    };
+    const pdf = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+        "/Contents 4 0 R >>",
+      streamObj("/Filter[/ASCII85Decode/FlateDecode]", ascii85(plain)),
+    ]);
+    const { pages } = await extractPdfPages(pdf);
+    expect(pages[0]).toContain("SIGNATURE CERTIFICATE");
+    expect(parseCertificateSections(pages)).toHaveLength(1);
+  });
+
   it("ignores image streams, even when they contain certificate text", async () => {
     // A naive whole-file scan would find this text; the parser only
     // reads streams listed as a page's /Contents.
