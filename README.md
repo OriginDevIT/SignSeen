@@ -51,14 +51,14 @@ The hosted service runs at [getsignseen.com](https://getsignseen.com).
 A versioned API for programmatic use: create a document from an
 upload, send it, check document and signer status, download the
 sealed PDF, and cancel a document. Authentication is an API key
-scoped to your account - create one in the dashboard (API keys
+scoped to your account - create one on the account page (API keys
 section); the key is shown once, only its hash is stored. Keys can
 be revoked and rotated, and rate limits apply per key (100 requests
 per minute, 5000 per hour). Signing links are never exposed through
 the API. See the [OpenAPI documentation](docs/openapi.yaml) for the
 full reference, including the key management endpoints.
 
-**Webhooks**: register an endpoint URL in the dashboard (Webhooks
+**Webhooks**: register an endpoint URL on the account page (Webhooks
 section) and SignSeen delivers a signed JSON payload for each
 document event - sent, viewed, signed, completed, declined,
 expired - so integrations do not have to poll for status. Every

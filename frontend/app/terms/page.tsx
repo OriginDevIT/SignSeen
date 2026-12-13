@@ -171,7 +171,7 @@ export default function TermsPage() {
           <strong>Renewal and management:</strong> subscriptions renew
           automatically until cancelled. You can manage or cancel your
           subscription at any time through the Stripe billing portal,
-          and pause it from your dashboard. Pausing turns premium
+          and pause it from your account page. Pausing turns premium
           features off while keeping your documents.
         </li>
         <li>

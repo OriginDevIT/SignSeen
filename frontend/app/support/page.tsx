@@ -48,7 +48,7 @@ export default function SupportPage() {
         <li>
           <strong>Payment failed?</strong> Premium features pause
           automatically, but your documents are kept. Update your payment
-          method from the dashboard&apos;s “Manage billing” button to
+          method from the account page&apos;s “Manage billing” button to
           restore premium.
         </li>
         <li>

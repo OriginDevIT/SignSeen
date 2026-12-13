@@ -27,10 +27,13 @@ test("signup -> dashboard -> logout -> login, wrong password rejected", async ({
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText(email)).toBeVisible();
   await expect(page.getByText("Free plan")).toBeVisible();
+  await page.getByRole("link", { name: "Back to Dashboard" }).click();
+  await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log Out" }).click();
   await page.goto("/login");
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password").fill("wrong-password-1234");
@@ -57,7 +60,7 @@ test("password reset: request -> Mailpit link -> new password -> login", async (
   await page.getByPlaceholder("Password (10+ characters)").fill(oldPassword);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log Out" }).click();
 
   await page.goto("/reset-password");
   await page.getByPlaceholder("Email").fill(email);
@@ -118,6 +121,7 @@ test("dashboard: logged-in send appears pending, sender email prefilled", async 
   await page.goto("/dashboard");
   await expect(page.getByText(title)).toBeVisible();
   await expect(page.getByText("pending").first()).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText(/Storage: .* of .* MB/)).toBeVisible();
 
   // The pending document's tracking page resolves while unsigned.
@@ -203,6 +207,7 @@ test("premium branding: seeded premium account brands, seals, joins the gallery"
   await page.getByPlaceholder("Password").fill("e2e-password-123");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
+  await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText("Premium plan")).toBeVisible();
 
   await page.getByPlaceholder("e.g. Acme Legal").fill(brandName);

@@ -7,7 +7,7 @@ info:
     for signature, track signer status, download the sealed PDF, and
     cancel documents - all with an API key scoped to one account.
 
-    Authentication: an API key, created in the dashboard (API keys
+    Authentication: an API key, created on the account page (API keys
     section) or via the key management endpoints below. Send it as
     `Authorization: Bearer ss_...` or as an `X-Api-Key: ss_...`
     header. A key is shown once, at creation or rotation; only its

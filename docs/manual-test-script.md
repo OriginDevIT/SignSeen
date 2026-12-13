@@ -103,8 +103,8 @@ below are the spec's assertions, kept here for reference.
     password". Reset flow: `/reset-password` → email link (check the API
     server log for the link when SMTP is unset) → set new password → login.
 22. **Dashboard**: send a doc while logged in → it appears on `/dashboard`
-    with status `pending`; storage meter shows usage; sender email is
-    prefilled on `/send` with a "Signed in as …" note.
+    with status `pending`; the storage meter on `/account` shows usage;
+    sender email is prefilled on `/send` with a "Signed in as …" note.
 23. **Seal email**: complete a ceremony with a signer email entered. Check
     both the sender and signer inboxes for the signed PDF + audit seal.
     (Without SMTP configured, check the API server log instead - the
@@ -124,11 +124,12 @@ spec asserts the clean unconfigured failure; with test-mode keys it
 drives Checkout and simulates the webhook (see `e2e/README.md`).
 
 Only when `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` are set in `.env.staging`:
-27. **Upgrade**: on `/dashboard`, follow the **upgrade to premium** link
-    → Stripe Checkout (use the `4242…` test card) → back on
-    `/dashboard?upgraded=1` as Premium.
+27. **Upgrade**: on `/account`, follow a **Premium** button (the
+    dashboard's **upgrade to premium** link works too) → Stripe Checkout
+    (use the `4242…` test card) → back on `/dashboard?upgraded=1`;
+    `/account` shows Premium.
 28. **No watermark**: seal a doc as premium → no free-tier watermark.
-29. **Portal**: **Manage billing** → Stripe customer portal → cancel →
+29. **Portal**: on `/account`, **Manage billing** → Stripe customer portal → cancel →
     webhook flips the account back to free.
 
 ## G. Eyeball items (known unknowns - report what you see)

@@ -33,7 +33,7 @@ own environment (below).
 
 ## Setup
 
-1. Create an API key in the dashboard (API keys section). The key
+1. Create an API key on the account page (API keys section). The key
    is shown once - copy it now. It is scoped to your account: the
    server can only see and act on that account's documents.
 2. Run the server from the backend directory:
@@ -151,7 +151,7 @@ media storage it uses are the deployment's.
   never hand out a link to sign as someone else.
 - A document owned by another account answers the same "not found"
   as a missing one, so document ids never leak across accounts.
-- Revoke a key in the dashboard (API keys section) to cut off an
+- Revoke a key on the account page (API keys section) to cut off an
   MCP client immediately; rotate keys the same way.
 
 ## License
