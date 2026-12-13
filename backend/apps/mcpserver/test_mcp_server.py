@@ -190,7 +190,10 @@ def test_create_and_list_documents():
     doc = _create_doc(server)
     assert doc["status"] == "draft"
     assert doc["title"] == "Contract"
-    assert doc["signer_list"] == [{"name": "Jane", "email": "jane@example.com"}]
+    assert "signer_list" not in doc
+    assert doc["signers"][0]["signer_name"] == "Jane"
+    assert doc["signers"][0]["signer_email"] == "jane@example.com"
+    assert doc["signers"][0]["status"] == "draft"
     # No credential ever leaks in a tool result.
     assert "draft_token" not in doc
     assert "signing_url" not in doc

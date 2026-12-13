@@ -167,8 +167,19 @@ def test_create_document_makes_an_owned_draft():
     assert body["status"] == "draft"
     assert body["title"] == "Contract"
     assert body["sender_email"] == account.email
-    assert body["signer_list"] == [{"name": "Jane", "email": "jane@example.com"}]
-    assert body["signers"] == []
+    assert "signer_list" not in body
+    assert body["signers"] == [
+        {
+            "id": None,
+            "signer_name": "Jane",
+            "signer_email": "jane@example.com",
+            "status": "draft",
+            "order": 0,
+            "signed_at": None,
+            "usable": False,
+            "waiting": False,
+        }
+    ]
     assert body["sealed_available"] is False
     # No credential ever leaks in a v1 payload: no draft token, no
     # signing URL, no session token.

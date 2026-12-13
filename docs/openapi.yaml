@@ -1297,6 +1297,8 @@ components:
         id:
           type: string
           format: uuid
+          nullable: true
+          description: Session id; null while the document is a draft.
         signer_name:
           type: string
         signer_email:
@@ -1304,7 +1306,7 @@ components:
           format: email
         status:
           type: string
-          enum: [pending, signed, expired]
+          enum: [draft, pending, signed, expired]
         order:
           type: integer
           description: Position in the signing order (0-based).
@@ -1320,7 +1322,7 @@ components:
           description: True when an earlier signer in the sequence has not signed yet.
     Document:
       type: object
-      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signing_deadline, reminders_enabled, signer_list, signers, sealed_available, created_at, updated_at]
+      required: [id, title, status, source, original_filename, sender_email, signing_mode, photo_required, signing_deadline, reminders_enabled, signers, sealed_available, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1354,21 +1356,12 @@ components:
         reminders_enabled:
           type: boolean
           description: Whether automatic deadline reminders are on for this document.
-        signer_list:
-          type: array
-          description: The signer list, in signing order.
-          items:
-            type: object
-            required: [name, email]
-            properties:
-              name:
-                type: string
-              email:
-                type: string
-                format: email
         signers:
           type: array
-          description: Per-signer status; empty while the document is a draft.
+          description: >-
+            Per-signer status in signing order. While the document
+            is a draft these entries are synthesized from the stored
+            signer list: id is null and status is draft.
           items:
             $ref: "#/components/schemas/Signer"
         sealed_available:
@@ -1553,7 +1546,7 @@ components:
               format: email
             status:
               type: string
-              enum: [pending, signed, expired]
+              enum: [draft, pending, signed, expired]
             signed_at:
               type: string
               format: date-time
@@ -1574,7 +1567,7 @@ components:
                 format: email
               status:
                 type: string
-                enum: [pending, signed, expired]
+                enum: [draft, pending, signed, expired]
               signed_at:
                 type: string
                 format: date-time

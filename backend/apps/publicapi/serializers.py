@@ -38,7 +38,7 @@ class ApiSignerSerializer(serializers.ModelSerializer):
 
 
 class ApiDocumentSerializer(serializers.ModelSerializer):
-    signers = ApiSignerSerializer(many=True, read_only=True, source="sessions")
+    signers = serializers.SerializerMethodField()
     sealed_available = serializers.SerializerMethodField()
 
     class Meta:
@@ -54,13 +54,33 @@ class ApiDocumentSerializer(serializers.ModelSerializer):
             "photo_required",
             "signing_deadline",
             "reminders_enabled",
-            "signer_list",
             "signers",
             "sealed_available",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_signers(self, obj) -> list:
+        sessions = list(obj.sessions.all())
+        if sessions:
+            return ApiSignerSerializer(sessions, many=True).data
+        # Draft: no sessions exist yet, so synthesize entries from
+        # the stored signer list rather than shipping it as a
+        # second, duplicate field.
+        return [
+            {
+                "id": None,
+                "signer_name": entry.get("name", ""),
+                "signer_email": entry.get("email", ""),
+                "status": "draft",
+                "order": index,
+                "signed_at": None,
+                "usable": False,
+                "waiting": False,
+            }
+            for index, entry in enumerate(obj.signer_list or [])
+        ]
 
     def get_sealed_available(self, obj) -> bool:
         return obj.status == Document.Status.SIGNED and bool(obj.signed_file)
