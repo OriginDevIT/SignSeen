@@ -1243,7 +1243,12 @@ export default function SendPage() {
               background: "#111827",
               border: "none",
               borderRadius: 8,
-              cursor: working ? "wait" : "pointer",
+              cursor: working
+                ? "wait"
+                : needsSenderVerification
+                  ? "not-allowed"
+                  : "pointer",
+              opacity: needsSenderVerification ? 0.5 : 1,
             }}
           >
             {working ? "Sending…" : "Send document"}
