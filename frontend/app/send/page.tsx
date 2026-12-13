@@ -607,7 +607,7 @@ export default function SendPage() {
             />
           </label>
           <label style={{ display: "grid", gap: "0.35rem" }}>
-            Your email <span style={{ opacity: 0.6 }}>(for the signed copy)</span>
+            Your email <span style={{ opacity: 0.6 }}>(for verification and receiving the signed copy)</span>
             <input
               style={inputStyle}
               type="email"
