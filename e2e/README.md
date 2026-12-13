@@ -94,6 +94,14 @@ npm test
   mid-flow resumes the draft. Also: a draft shows in the dashboard
   marked as a draft, continues back into the wizard, and can be
   deleted there (with confirmation).
+- `tests/launch-flows.spec.ts` - launch-flow coverage (#423): sender
+  email confirmation (Send blocked until the emailed code confirms, a
+  wrong code rejected), the signer deadline on the ceremony intro and
+  in the invite email, signup Free/Premium comparison boxes with exact
+  plan labels and the annual default, the dashboard header actions and
+  account-page settings boxes, on-device verification of a sealed
+  ASCII85 document, and token-less file URLs answering 403 JSON to a
+  browser navigation.
 - `tests/helpers.ts` - shared send/seal flows, Mailpit polling, and
   `recordGalleryDoc`, which appends a sealed document to the review
   manifest.

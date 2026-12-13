@@ -1,5 +1,6 @@
 import { type Locator, type Page } from "@playwright/test";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 
 // Small deterministic fixtures shared by the specs. The PDF is a one-page
 // agreement; the JPEG stands in for the signer's witness photo (the fake
@@ -16,6 +17,70 @@ export function samplePdf() {
     mimeType: "application/pdf",
     buffer: Buffer.from(SAMPLE_PDF_B64, "base64"),
   };
+}
+
+// A one-page PDF whose content stream is filtered
+// [/ASCII85Decode/FlateDecode] with the filter names packed together,
+// the shape common PDF producers emit. Built in code (not a base64
+// blob) so the filter chain stays visible: the on-device verifier
+// must decode it to read the page, and a sealed copy of this file
+// keeps the stream, which is what the ASCII85 verify spec asserts.
+export function ascii85Pdf() {
+  const content =
+    "BT /F1 18 Tf 72 720 Td (E2E ASCII85 agreement) Tj ET\n" +
+    "BT /F1 12 Tf 72 690 Td (The parties agree to the terms in this document.) Tj ET\n";
+  const encoded = ascii85Encode(deflateSync(content));
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+      "/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${encoded.length} /Filter[/ASCII85Decode/FlateDecode] >>\n` +
+      `stream\n${encoded}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xrefAt = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf +=
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `startxref\n${xrefAt}\n%%EOF\n`;
+  return {
+    name: "ascii85-agreement.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(pdf, "latin1"),
+  };
+}
+
+// PDF ASCII85: five printable characters per four bytes, "z" for a
+// zero group, a partial final group shortened to n + 1 characters,
+// terminated by "~>" (no "<~" prefix in PDF streams).
+function ascii85Encode(data: Buffer): string {
+  let out = "";
+  for (let i = 0; i < data.length; i += 4) {
+    const chunk = data.subarray(i, i + 4);
+    if (chunk.length === 4 && chunk.every((b) => b === 0)) {
+      out += "z";
+      continue;
+    }
+    let value = 0;
+    for (let j = 0; j < 4; j += 1) value = value * 256 + (chunk[j] ?? 0);
+    let encoded = "";
+    for (let j = 0; j < 5; j += 1) {
+      encoded = String.fromCharCode((value % 85) + 33) + encoded;
+      value = Math.floor(value / 85);
+    }
+    out += encoded.slice(0, chunk.length + 1);
+  }
+  return `${out}~>`;
 }
 
 export function samplePhoto() {
