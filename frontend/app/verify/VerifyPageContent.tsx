@@ -136,8 +136,8 @@ export default function VerifyPageContent({
         Verify a signed document
       </h1>
       <p style={{ opacity: 0.75, margin: 0, lineHeight: 1.6 }}>
-        Upload a PDF and check whether it is a genuine document sealed by
-        SignSeen. No account needed.
+        Upload a PDF and check whether it matches the sealed record
+        for a document sealed by SignSeen. No account needed.
       </p>
 
       <div
@@ -187,16 +187,16 @@ export default function VerifyPageContent({
         </>
       )}
       <p style={{ margin: 0, lineHeight: 1.6, opacity: 0.75 }}>
-        A copy of a genuine sealed document verifies as valid. This check
-        proves the file is a genuine document sealed by SignSeen - not
-        that it is the only or original copy.
+        A copy of a sealed document verifies as valid. This check
+        shows the file matches the sealed record - not that it is the
+        only or original copy.
       </p>
       <p style={{ margin: 0, lineHeight: 1.6, opacity: 0.75 }}>
         Sealed means locked: once every signer has signed, SignSeen seals
-        the document and records a seal that proves the file is exactly
-        what was signed. A Valid result means the file matches the sealed
-        original. An Invalid result means it does not match - it may have
-        been changed after signing, or it was never sealed by SignSeen.
+        the document and records a seal for it. A Valid result means the
+        file matches the sealed record. An Invalid result means it does
+        not match - it may have been changed after signing, or it was
+        never sealed by SignSeen.
         If a document comes back Invalid, ask the sender for a fresh copy
         of the sealed file.
       </p>
@@ -294,7 +294,7 @@ export default function VerifyPageContent({
           }}
         >
           <h2 style={{ margin: "0 0 0.75rem", fontSize: "1.25rem" }}>
-            Valid - this is a genuine document sealed by SignSeen.
+            Valid - this file matches the sealed record.
           </h2>
           <dl style={{ margin: 0, display: "grid", gap: "0.5rem" }}>
             <div>
@@ -326,8 +326,7 @@ export default function VerifyPageContent({
           }}
         >
           <h2 style={{ margin: "0 0 0.5rem", fontSize: "1.25rem" }}>
-            Invalid - this file could not be verified as a document sealed
-            by SignSeen.
+            Invalid - this file does not match a sealed record.
           </h2>
           <p style={{ margin: 0 }}>
             {verdict.reason

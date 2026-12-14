@@ -143,6 +143,16 @@ export default function AiInfoPage() {
           then expires, and documents are removed 180 days after that.
         </li>
         <li>
+          A witness photo is retained as part of its document&apos;s
+          signing record for as long as that record is kept, on the
+          same schedule as the document, and is deleted with it. The
+          sender can delete the document from their dashboard; a
+          signer without an account can ask the sender or contact
+          support@getsignseen.com. The photo is also stamped into the
+          signed PDF, so copies already delivered to the parties
+          cannot be recalled or erased by deleting the record.
+        </li>
+        <li>
           SignSeen provides simple electronic signatures, not
           certificate-based (PKI) digital signatures. There are no
           certificates to install and no hardware-backed identity check.

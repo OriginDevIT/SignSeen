@@ -166,7 +166,7 @@ test("draw a box, seal it, and verify the sealed document", async ({
   });
   await page.getByRole("button", { name: "Verify this document" }).click();
   await expect(
-    page.getByText("Valid - this is a genuine document sealed by SignSeen."),
+    page.getByText("Valid - this file matches the sealed record."),
   ).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
   // The verdict never exposes signer emails (#167): no account is

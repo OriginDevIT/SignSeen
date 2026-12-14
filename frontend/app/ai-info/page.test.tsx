@@ -76,3 +76,22 @@ describe("AI info page (#277)", () => {
     ).toBe("/support");
   });
 });
+
+describe("AI info retention and photo alignment (#438)", () => {
+  it("matches the 180+180 timeline and photo-deletion explanation", () => {
+    const { container } = render(<AiInfoPage />);
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain(
+      "the account is suspended for 180 days, then expires, and documents are removed 180 days after that"
+    );
+    expect(text).toContain(
+      "A witness photo is retained as part of its document's signing record for as long as that record is kept, on the same schedule as the document, and is deleted with it"
+    );
+    expect(text).toContain(
+      "a signer without an account can ask the sender or contact support@getsignseen.com"
+    );
+    expect(text).toContain(
+      "copies already delivered to the parties cannot be recalled or erased by deleting the record"
+    );
+  });
+});
