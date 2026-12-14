@@ -77,6 +77,14 @@ const PREMIUM_ACCOUNT = {
   is_premium: true,
 };
 
+function acceptSenderAgeRepresentation() {
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: /I represent that each signer is 18 years of age or older/,
+    })
+  );
+}
+
 function photoCheckbox() {
   return screen.getByRole("checkbox", { name: /Require a witness photo/ });
 }
@@ -392,11 +400,12 @@ describe("SendPage wizard (#89)", () => {
     expect(screen.getByText(/jane@example.com/)).toBeTruthy();
     expect(screen.getByText(/Fields placed:/)).toBeTruthy();
 
+    acceptSenderAgeRepresentation();
     fireEvent.click(screen.getByRole("button", { name: "Send document" }));
     await waitFor(() =>
       expect(screen.getByText("Ready to sign")).toBeTruthy(),
     );
-    expect(vi.mocked(sendDocument)).toHaveBeenCalledWith("draft-1", "tok-1");
+    expect(vi.mocked(sendDocument)).toHaveBeenCalledWith("draft-1", "tok-1", true);
     expect(
       window.sessionStorage.getItem("signseen_send_result:draft-1"),
     ).toContain("tok-s");
@@ -449,6 +458,7 @@ describe("SendPage wizard (#89)", () => {
     await waitFor(() =>
       expect(screen.getByText(/Confirm your email first/)).toBeTruthy(),
     );
+    acceptSenderAgeRepresentation();
     const sendButton = screen.getByRole("button", {
       name: "Send document",
     }) as HTMLButtonElement;
@@ -1108,6 +1118,7 @@ describe("SendPage confirmation signing links (#250)", () => {
     await waitFor(() =>
       expect(screen.getByText("Step 3 of 3 - Review & send")).toBeTruthy(),
     );
+    acceptSenderAgeRepresentation();
     fireEvent.click(screen.getByRole("button", { name: "Send document" }));
     await waitFor(() =>
       expect(screen.getByText("Ready to sign")).toBeTruthy(),
@@ -1176,5 +1187,40 @@ describe("SendPage file picker (#199)", () => {
     });
     expect(screen.getByText("contract.pdf")).toBeTruthy();
     expect(screen.queryByText("No file chosen")).toBeNull();
+  });
+});
+
+describe("SendPage sender age representation (#429)", () => {
+  it("blocks Send until the sender represents each signer is 18 or older", async () => {
+    vi.mocked(uploadDocument).mockResolvedValue(DRAFT_DOC as never);
+    vi.mocked(getDocumentFields).mockResolvedValue({
+      page_count: 1,
+      fields: [],
+    });
+    await renderAnonymous();
+    fillStep1();
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+    await waitFor(() =>
+      expect(
+        screen.getByText("Step 2 of 3 - Place fields (optional)"),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Skip - no fields needed, continue to review",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Step 3 of 3 - Review & send")).toBeTruthy(),
+    );
+    const sendButton = screen.getByRole("button", {
+      name: "Send document",
+    }) as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+    acceptSenderAgeRepresentation();
+    expect(sendButton.disabled).toBe(false);
+    expect(
+      screen.queryByText(/Check the box above to send/),
+    ).toBeNull();
   });
 });

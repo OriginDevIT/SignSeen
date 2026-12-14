@@ -383,12 +383,18 @@ export function uploadDocument(
 export function createSession(
   docId: string,
   signerName = "",
-  signerEmail = ""
+  signerEmail = "",
+  senderAgeRepresentation?: boolean
 ): Promise<SessionInfo> {
   return req<SessionInfo>(`/api/documents/${docId}/sessions/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ signer_name: signerName, signer_email: signerEmail }),
+    body: JSON.stringify({
+      signer_name: signerName,
+      signer_email: signerEmail,
+      // Sender representation (#429): the added signer is 18+.
+      sender_age_representation: senderAgeRepresentation === true,
+    }),
   });
 }
 
@@ -427,11 +433,20 @@ export function createDocumentFromUrl(
  * 1-pending-document limit is enforced here, at send time. */
 export function sendDocument(
   docId: string,
-  draftToken?: string | null
+  draftToken?: string | null,
+  senderAgeRepresentation?: boolean
 ): Promise<{ document: DocumentInfo; sessions: SessionInfo[] }> {
   return req<{ document: DocumentInfo; sessions: SessionInfo[] }>(
     `/api/documents/${docId}/send/`,
-    { method: "POST", body: "{}" },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        // Sender representation (#429): each signer is 18 or older.
+        // The server rejects the send without it.
+        sender_age_representation: senderAgeRepresentation === true,
+      }),
+    },
     { draftToken: draftToken ?? undefined }
   );
 }
@@ -553,6 +568,11 @@ export function submitSignature(
     signature: string;
     photo?: string;
     photoConsent?: boolean;
+    /** Pre-signing affirmations (#429), each required by the server:
+     * Terms/Privacy assent, electronic-signing consent, 18+. */
+    termsPrivacyAssent?: boolean;
+    electronicSigningConsent?: boolean;
+    age18Confirmation?: boolean;
     deviceInfo: DeviceInfo;
     signerEmail?: string;
     fieldValues?: FieldValue[];
@@ -567,6 +587,10 @@ export function submitSignature(
         signature: payload.signature,
         photo: payload.photo,
         photo_consent: payload.photoConsent === true,
+        terms_privacy_assent: payload.termsPrivacyAssent === true,
+        electronic_signing_consent:
+          payload.electronicSigningConsent === true,
+        age_18_confirmation: payload.age18Confirmation === true,
         device_info: payload.deviceInfo,
         signer_email: payload.signerEmail || "",
         field_values: payload.fieldValues ?? [],

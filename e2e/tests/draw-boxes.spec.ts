@@ -1,6 +1,6 @@
 import { test, expect, request } from "@playwright/test";
 import { samplePdf, runId, drawSignature } from "./fixtures";
-import { signingLinkFromMail } from "./helpers";
+import { signingLinkFromMail, acceptSignerAssent, acceptSenderAgeRepresentation } from "./helpers";
 
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 
@@ -80,6 +80,7 @@ test("draw a box, seal it, and verify the sealed document", async ({
   await page.getByRole("link", { name: "Continue to review →" }).click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
   await expect(page.getByText(/1 field/)).toBeVisible();
+  await acceptSenderAgeRepresentation(page);
   await page.getByRole("button", { name: "Send document" }).click();
   await expect(page.getByText("Ready to sign")).toBeVisible();
   // #250: the link reaches the signer by email only now.
@@ -91,6 +92,7 @@ test("draw a box, seal it, and verify the sealed document", async ({
   const signer = await signerCtx.newPage();
   try {
     await signer.goto(signingUrl);
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     // The drawn box renders at its size on the page preview too.
     await expect(signer.getByTestId("field-box")).toBeVisible();

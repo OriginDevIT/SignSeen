@@ -56,6 +56,31 @@ export async function createSigningLink(
 }
 
 
+// Sender representation (#429): check the 18+ representation box on
+// step 3 when it is present and not already checked.
+export async function acceptSenderAgeRepresentation(
+  page: Page,
+): Promise<void> {
+  const box = page.getByRole("checkbox", {
+    name: /I represent that each signer is 18 years of age or older/,
+  });
+  if ((await box.count()) > 0 && !(await box.isChecked())) {
+    await box.check();
+  }
+}
+
+// Pre-signing affirmations (#429): Terms/Privacy assent,
+// electronic-signing consent, and 18+ confirmation gate Start.
+export async function acceptSignerAssent(page: Page): Promise<void> {
+  for (const name of [
+    /I agree to the Terms of Service and Privacy Policy/,
+    /I consent to sign this document electronically/,
+    /I confirm that I am 18 years of age or older/,
+  ]) {
+    await page.getByRole("checkbox", { name }).check();
+  }
+}
+
 // Sender identity confirmation (#370): on step 3, an unverified
 // sender confirms the sender address with the code emailed to it
 // (read from Mailpit). Verified accounts sending as themselves see
@@ -64,6 +89,7 @@ export async function confirmSenderEmail(
   page: Page,
   senderEmail: string,
 ): Promise<void> {
+  await acceptSenderAgeRepresentation(page);
   const requestButton = page.getByRole("button", { name: "Email me a code" });
   // A verified account's panel can flash before the account loads;
   // if Send is already enabled, no confirmation is needed.
@@ -141,6 +167,7 @@ export async function sealCeremony(
   const signer = await signerContext.newPage();
   try {
     await signer.goto(signingUrl);
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     await expect(signer.locator("canvas")).toBeVisible();
     await drawSignature(signer);

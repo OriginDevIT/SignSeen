@@ -73,6 +73,15 @@ signature image, witness photo, and field images, not the images
 themselves; images are stored as files (see `04-audit-logging.md`
 for the full event list).
 
+Signer affirmations: before signing, the signer checks three
+boxes - assent to the Terms and Privacy notice, consent to sign
+electronically, and confirmation of being 18 or older. The submit
+is rejected without all three, and they are recorded in the audit
+trail (`signer.consent` event and the `signature.submitted`
+payload). The sender likewise represents that each signer is 18
+or older before a document can be sent; that representation is
+recorded in each `session.created` payload.
+
 Witness photos: stored as `media/sessions/<session-id>/photo.png`
 when the signer attaches one. A photo requires the signer to check
 an explicit consent box at submit (`photo_consent`); without it the

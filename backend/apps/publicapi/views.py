@@ -48,6 +48,7 @@ from apps.signing.views import (
     _photo_required,
     _signing_mode,
     parse_signing_deadline,
+    _affirmed,
     send_draft,
 )
 
@@ -250,11 +251,19 @@ def send_document(request, doc_id):
     """Send a draft: the shared send core (sessions, field linking,
     invites, pending limit) runs exactly as on the web. Signers get
     their signing links by email; the response carries signer status,
-    never the links themselves."""
+    never the links themselves. The request must carry
+    ``sender_age_representation: true`` - the sender represents that
+    each signer is 18 or older (#429)."""
     doc, err = _owned_document(request, doc_id)
     if err is not None:
         return err
-    sessions, err = send_draft(doc, request.user)
+    sessions, err = send_draft(
+        doc,
+        request.user,
+        sender_age_representation=_affirmed(
+            request.data, "sender_age_representation"
+        ),
+    )
     if err is not None:
         return err
     return Response(

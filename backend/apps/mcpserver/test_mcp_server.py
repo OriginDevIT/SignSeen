@@ -25,6 +25,12 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 SIG_DATA_URL = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode()
+# Pre-signing affirmations (#429) every sign submit must carry.
+SIGNER_AFFIRMATIONS = {
+    "terms_privacy_assent": True,
+    "electronic_signing_consent": True,
+    "age_18_confirmation": True,
+}
 
 
 def make_pdf_bytes(text="Test document") -> bytes:
@@ -87,7 +93,7 @@ def _create_doc(server, signers=None, title="Contract"):
 def _sign_session(token):
     return APIClient().post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
 
@@ -225,7 +231,11 @@ def test_get_document_and_signer_status():
     assert detail["sealed_available"] is False
     signers = _call_text(server, "list_signers", {"document_id": doc["id"]})
     assert signers["signers"] == []
-    sent = _call_text(server, "send_document", {"document_id": doc["id"]})
+    sent = _call_text(
+        server,
+        "send_document",
+        {"document_id": doc["id"], "sender_age_representation": True},
+    )
     assert sent["document"]["status"] == "pending"
     assert sent["signers"][0]["status"] == "pending"
     # The whole send payload carries no signing link or token.
@@ -245,7 +255,11 @@ def test_sealed_download_before_and_after_signing():
     )
     assert result["isError"] is True
     assert "not available yet" in result["content"][0]["text"]
-    sent = _call_text(server, "send_document", {"document_id": doc["id"]})
+    sent = _call_text(
+        server,
+        "send_document",
+        {"document_id": doc["id"], "sender_age_representation": True},
+    )
     session = SigningSession.objects.get(pk=sent["signers"][0]["id"])
     assert _sign_session(str(session.token)).status_code == 200
     result = _call(
