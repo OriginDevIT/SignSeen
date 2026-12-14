@@ -20,6 +20,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from apps.accounts.models import Account
+from apps.signing.file_access import delete_session_evidence_files
 from apps.signing.models import Document
 
 log = logging.getLogger(__name__)
@@ -73,6 +74,9 @@ class Command(BaseCommand):
                     document.original_file.delete(save=False)
                 if document.signed_file:
                     document.signed_file.delete(save=False)
+                delete_session_evidence_files(
+                    document.sessions.values_list("id", flat=True)
+                )
                 document.delete()  # cascades sessions + audit events
                 purged_documents += 1
             if documents:

@@ -40,3 +40,41 @@ describe("Privacy page Google sign-in disclosure (#209)", () => {
     expect(html).toContain("an optional name you can add or change on your profile page");
   });
 });
+
+describe("Privacy page witness-photo disclosure (#430)", () => {
+  it("states no biometric analysis and describes EXIF handling", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "no facial recognition, face detection, liveness check, face matching, or biometric extraction is performed"
+    );
+    expect(html).toContain("no biometric template or identifier is created");
+    expect(html).toContain(
+      "embedded (EXIF) capture timestamp, that timestamp is compared with the server signing time"
+    );
+    expect(html).toContain(
+      "a missing or mismatched timestamp lowers the recorded assurance and never blocks signing"
+    );
+    expect(html).toContain(
+      "re-encoded with any embedded orientation flag applied"
+    );
+    expect(html).toContain(
+      "embedded metadata - including any GPS location - is stripped from the stored copy"
+    );
+  });
+
+  it("ties photo retention to the signing record and states deletion limits", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "a witness photo is retained as part of the signing record for its document, for as long as that document and its audit record are kept"
+    );
+    expect(html).toContain(
+      "When the document is deleted, purged under the billing lifecycle, or removed with the sender account, the stored photo is deleted with it"
+    );
+    expect(html).toContain(
+      "copies of that PDF already delivered to the sender, the signer, or anyone they shared it with are outside our control"
+    );
+    expect(html).toContain(
+      "deleting the record here cannot recall or erase those counterparty copies"
+    );
+  });
+});

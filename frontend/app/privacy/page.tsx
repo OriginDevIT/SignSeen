@@ -128,6 +128,24 @@ export default function PrivacyPage() {
         training artificial-intelligence models, and we do not sell
         personal information.
       </p>
+      <p>
+        <strong>Witness photo processing:</strong> no facial
+        recognition, face detection, liveness check, face matching, or
+        biometric extraction is performed on a witness photo, and no
+        biometric template or identifier is created from it. The only
+        checks are on the image file itself: if the photo carries an
+        embedded (EXIF) capture timestamp, that timestamp is compared
+        with the server signing time and the result is recorded in the
+        audit record as an anti-spoofing signal; a missing or
+        mismatched timestamp lowers the recorded assurance and never
+        blocks signing. Photos taken with the in-app camera may carry
+        no embedded timestamp at all. Before storage, a readable
+        photo is re-encoded with any embedded orientation flag
+        applied, so it is not stored sideways, and embedded metadata
+        - including any GPS location - is stripped from the stored
+        copy; the timestamp comparison result is kept in the audit
+        record instead.
+      </p>
 
       <h2>3. Who we share it with</h2>
       <ul>
@@ -219,6 +237,21 @@ export default function PrivacyPage() {
           suspended (failed payment), documents are kept during the
           180-day suspension window; after the account expires, stored
           documents are permanently removed 180 days later.
+        </li>
+        <li>
+          <strong>Witness photos:</strong> a witness photo is retained
+          as part of the signing record for its document, for as long
+          as that document and its audit record are kept - while the
+          sender account is active, and through the billing-lifecycle
+          windows above. When the document is deleted, purged under
+          the billing lifecycle, or removed with the sender account,
+          the stored photo is deleted with it. The photo is also
+          stamped into the signed PDF, and copies of that PDF already
+          delivered to the sender, the signer, or anyone they shared
+          it with are outside our control: deleting the record here
+          cannot recall or erase those counterparty copies. Backups
+          may retain a copy briefly after deletion, as described
+          below.
         </li>
         <li>
           <strong>Verification uploads:</strong> files sent to the

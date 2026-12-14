@@ -163,6 +163,14 @@ export default function PhotoStep({
           signature. The photo is stamped into the signed document.
         </span>
       </label>
+      <p style={{ opacity: 0.65, margin: 0, fontSize: "0.9rem" }}>
+        No facial recognition or other biometric analysis is performed
+        on this photo. It becomes part of the signing record, is
+        stamped into the signed PDF delivered to the parties, and is
+        kept for as long as that record is kept. Copies of the signed
+        PDF already delivered cannot be recalled by deleting the
+        record here.
+      </p>
       {photoRequired && !photoUrl && (
         <p style={{ opacity: 0.65, margin: 0, fontSize: "0.9rem" }}>
           {requiredBy

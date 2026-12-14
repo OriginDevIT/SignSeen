@@ -311,3 +311,21 @@ def test_browser_navigation_to_file_urls_gets_json_errors_not_500(tmp_path):
             response = APIClient().get(url, **html)
             assert response.status_code == expected, url
             assert response["Content-Type"].startswith("application/json")
+
+
+def test_delete_session_evidence_files_removes_photo_and_signature(tmp_path):
+    # #430: photo retention is tied to the signing record, so deleting
+    # the document must remove the stored evidence images with it.
+    import uuid
+
+    session_id = uuid.uuid4()
+    other_id = uuid.uuid4()
+    for sid in (session_id, other_id):
+        evidence_dir = tmp_path / "sessions" / str(sid)
+        evidence_dir.mkdir(parents=True)
+        (evidence_dir / "photo.png").write_bytes(PNG_BYTES)
+        (evidence_dir / "signature.png").write_bytes(PNG_BYTES)
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        file_access.delete_session_evidence_files([session_id, uuid.uuid4()])
+    assert not (tmp_path / "sessions" / str(session_id)).exists()
+    assert (tmp_path / "sessions" / str(other_id) / "photo.png").exists()
