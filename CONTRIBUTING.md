@@ -1,7 +1,10 @@
 # Contributing to SignSeen
 
 SignSeen is GPL-3.0 open source (see [LICENSE](LICENSE)).
-Contributions are accepted under the same license.
+Contributions are accepted under the same license. The license
+grants no trademark rights; see [TRADEMARK.md](TRADEMARK.md) for
+permitted nominative use and naming expectations for forks and
+hosted services.
 
 ## Development setup
 
