@@ -32,6 +32,9 @@ async function fillAndSubmit() {
     { target: { value: "password-123" } },
   );
   fireEvent.click(
+    screen.getByRole("checkbox", { name: /I agree to the/ }),
+  );
+  fireEvent.click(
     screen.getByRole("button", { name: /Create account/ }),
   );
 }
@@ -85,6 +88,7 @@ describe("SignupPage plan choice (#173)", () => {
         "new@example.com",
         "password-123",
         "",
+        true,
       ),
     );
     expect(vi.mocked(startCheckout)).not.toHaveBeenCalled();
@@ -161,6 +165,36 @@ describe("SignupPage plan choice (#173)", () => {
         name: "Create account and continue to payment",
       }),
     ).toHaveProperty("disabled", false);
+  });
+});
+
+describe("SignupPage Terms acknowledgment (#439)", () => {
+  afterEach(() => cleanup());
+  it("starts unchecked, blocks submit, and gates Google until checked", () => {
+    render(<SignupPage />);
+    const box = screen.getByRole("checkbox", { name: /I agree to the/ });
+    expect(box).toHaveProperty("checked", false);
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", true);
+    expect(
+      screen.getByText(/Check the Terms of Service and Privacy Policy box/),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Terms of Service" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeTruthy();
+
+    fireEvent.click(box);
+    expect(box).toHaveProperty("checked", true);
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", false);
+    expect(
+      screen.queryByText(/Check the Terms of Service and Privacy Policy box/),
+    ).toBeNull();
   });
 });
 

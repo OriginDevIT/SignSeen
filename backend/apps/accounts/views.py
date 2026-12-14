@@ -34,6 +34,7 @@ from apps.core.security_log import log_security_event
 from apps.signing.file_access import brand_logo_url as _brand_logo_url
 
 from .google_auth import verify_google_id_token
+from .legal_versions import PRIVACY_VERSION, TERMS_VERSION
 from .models import Account, ApiKey, RecoveryCode
 from .sso import enforcing_provider_for_email
 from .two_step import (
@@ -163,6 +164,13 @@ def _account_payload(account: Account) -> dict:
         "billing_status": account.billing_status,
         "two_step_enabled": account.two_step_enabled,
         "email_verified": account.email_verified,
+        "terms_accepted_version": account.terms_accepted_version,
+        "privacy_accepted_version": account.privacy_accepted_version,
+        "terms_privacy_accepted_at": (
+            account.terms_privacy_accepted_at.isoformat()
+            if account.terms_privacy_accepted_at
+            else None
+        ),
     }
 
 
@@ -175,6 +183,22 @@ def _clean_name(value) -> str | None:
     if len(name) > 120:
         return None
     return name
+
+
+def _terms_privacy_acknowledged(request) -> bool:
+    """The signup acknowledgment (#439) is an explicit true - a
+    missing field, a false, or a truthy string all refuse, so no
+    account is created without the unchecked box being checked."""
+    return request.data.get("terms_privacy_acknowledged") is True
+
+
+def _acknowledgment_fields() -> dict:
+    """The accepted-version record stamped on a new account."""
+    return {
+        "terms_accepted_version": TERMS_VERSION,
+        "privacy_accepted_version": PRIVACY_VERSION,
+        "terms_privacy_accepted_at": timezone.now(),
+    }
 
 
 @api_view(["POST"])
@@ -193,6 +217,14 @@ def signup(request):
         if cleaned is None:
             return _error("name must be at most 120 characters")
         name = cleaned
+    # Terms and Privacy acknowledgment (#439): no account without
+    # it. Checked before the flooding guard so a refused attempt
+    # does not spend rate-limit budget.
+    if not _terms_privacy_acknowledged(request):
+        return _error(
+            "acknowledge the Terms of Service and Privacy Policy "
+            "to create an account"
+        )
     # Signup flooding guard (#331): attempts per client address
     # plus email. The duplicate-account 409 below is unchanged for
     # attempts inside the cap.
@@ -216,7 +248,9 @@ def signup(request):
         )
     if Account.objects.filter(email=email).exists():
         return _error("an account with this email already exists", 409)
-    account = Account.objects.create_user(email=email, password=password, name=name)
+    account = Account.objects.create_user(
+        email=email, password=password, name=name, **_acknowledgment_fields()
+    )
     # Unverified until the verification link is used (#309): no
     # document claiming happens at signup.
     _send_verification_email(account)
@@ -515,6 +549,18 @@ def google_login(request):
             403,
         )
     account = Account.objects.filter(email=identity["email"]).first()
+    if account is None and not _terms_privacy_acknowledged(request):
+        # A Google sign-in that would create the account needs the
+        # same acknowledgment as password signup (#439). An existing
+        # account signs in without it - acknowledgment gates
+        # creation, not sign-in. The login page sends no
+        # acknowledgment, so a first Google sign-in there is
+        # directed to the signup page, where the box lives.
+        return _error(
+            "acknowledge the Terms of Service and Privacy Policy "
+            "to create an account - use the signup page and check "
+            "the acknowledgment box, then continue with Google"
+        )
     if account is None:
         # A verified Google name seeds the account; an overlong one is
         # dropped rather than stored truncated. The Google identity
@@ -525,6 +571,7 @@ def google_login(request):
             email=identity["email"],
             name=google_name or "",
             email_verified=True,
+            **_acknowledgment_fields(),
         )
     else:
         _adopt_verified_identity(account)

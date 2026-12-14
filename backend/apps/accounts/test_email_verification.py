@@ -15,7 +15,7 @@ from .models import Account, SsoProvider
 def _signup(client, email="owner@example.com", password="longpassword1"):
     return client.post(
         "/api/auth/signup/",
-        {"email": email, "password": password},
+        {"email": email, "password": password, "terms_privacy_acknowledged": True},
         format="json",
     )
 
@@ -146,7 +146,9 @@ def test_google_created_account_starts_verified(settings, monkeypatch):
         lambda token: {"email": "g@example.com", "name": "G"},
     )
     response = APIClient().post(
-        "/api/auth/google/", {"id_token": "fake"}, format="json"
+        "/api/auth/google/",
+        {"id_token": "fake", "terms_privacy_acknowledged": True},
+        format="json",
     )
     assert response.status_code == 200
     assert response.json()["account"]["email_verified"] is True

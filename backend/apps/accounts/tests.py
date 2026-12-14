@@ -10,7 +10,9 @@ from .models import Account
 
 def signup(client, email="a@example.com", password="longpassword1"):
     return client.post(
-        "/api/auth/signup/", {"email": email, "password": password}, format="json"
+        "/api/auth/signup/",
+        {"email": email, "password": password, "terms_privacy_acknowledged": True},
+        format="json",
     )
 
 
@@ -235,7 +237,7 @@ def test_signup_accepts_optional_name_and_returns_it():
     client = APIClient()
     response = client.post(
         "/api/auth/signup/",
-        {"email": "a@example.com", "password": "longpassword1", "name": " Ada "},
+        {"email": "a@example.com", "password": "longpassword1", "name": " Ada ", "terms_privacy_acknowledged": True},
         format="json",
     )
     assert response.status_code == 201
@@ -328,7 +330,9 @@ def test_google_login_creates_account_with_working_token(settings, monkeypatch):
     _stub_google(monkeypatch)
     client = APIClient()
     response = client.post(
-        "/api/auth/google/", {"id_token": "fake-token"}, format="json"
+        "/api/auth/google/",
+        {"id_token": "fake-token", "terms_privacy_acknowledged": True},
+        format="json",
     )
     assert response.status_code == 200
     body = response.json()
@@ -346,7 +350,9 @@ def test_google_login_seeds_name_for_new_account(settings, monkeypatch):
     _stub_google(monkeypatch)
     client = APIClient()
     response = client.post(
-        "/api/auth/google/", {"id_token": "fake-token"}, format="json"
+        "/api/auth/google/",
+        {"id_token": "fake-token", "terms_privacy_acknowledged": True},
+        format="json",
     )
     assert response.status_code == 200
     assert response.json()["account"]["name"] == "G User"
@@ -380,7 +386,7 @@ def test_google_login_keeps_existing_account_name(settings, monkeypatch):
     client = APIClient()
     client.post(
         "/api/auth/signup/",
-        {"email": "a@example.com", "password": "longpassword1", "name": "Ada"},
+        {"email": "a@example.com", "password": "longpassword1", "name": "Ada", "terms_privacy_acknowledged": True},
         format="json",
     )
     _stub_google(monkeypatch, email="a@example.com", name="G User")

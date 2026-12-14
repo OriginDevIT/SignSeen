@@ -29,7 +29,7 @@ def _events(caplog):
 def _signup(client, email="owner@example.com"):
     return client.post(
         "/api/auth/signup/",
-        {"email": email, "password": "longpassword1"},
+        {"email": email, "password": "longpassword1", "terms_privacy_acknowledged": True},
         format="json",
     )
 
