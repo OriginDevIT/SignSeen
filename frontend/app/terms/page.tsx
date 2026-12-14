@@ -204,11 +204,14 @@ export default function TermsPage() {
         The signed PDF includes a certificate record of the signing,
         which may include each signer’s name, email address, signature,
         witness photo where one was provided, and signing timestamps.
-        Anyone a signed PDF is shared with can see that record, and
-        anyone holding a document’s tracking link can see the document’s
-        status and signer details as described in the Privacy Policy.
-        You are responsible for who you share documents, signed PDFs,
-        and tracking links with.
+        Anyone a signed PDF is shared with can see that record.
+        Document tracking details are available only to the sender
+        account holder or a sender holding the document’s draft
+        token; a bare tracking link does not show the document title,
+        status, dates, or signer details, as described in the
+        Privacy Policy. You are responsible for who you share
+        documents and signed PDFs with, and for keeping account and
+        draft-token access secure.
       </p>
 
       <h2 id="section-6">6. Disclaimers</h2>

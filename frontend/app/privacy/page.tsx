@@ -134,13 +134,17 @@ export default function PrivacyPage() {
         <li>
           <strong>The parties to a signing:</strong> the signed PDF and
           its audit record are delivered to the sender and (where an
-          email was provided) the signer. Anyone with a document’s
-          tracking link can see that document’s status, the names and
-          email addresses of its signers, and when each signer signed,
-          along with the document title and the sender’s email address.
-          A signing link itself is only ever shown to the signer it
-          belongs to; a sender does not see a counterparty’s signing
-          link.
+          email was provided) the signer. Document tracking details -
+          the title, status, dates, sender email address, and signer
+          names, email addresses, and signing times - are shown only
+          to the sender account holder or a sender holding the
+          document’s draft token. A bare tracking link shows none of
+          those details, and signer sealed-copy emails do not carry a
+          tracking link. A signer presenting their own signing-session
+          credential, or a verified account that signed, can retrieve
+          the document files without tracking details. A signing link
+          itself is only ever shown to the signer it belongs to; a
+          sender does not see a counterparty’s signing link.
         </li>
         <li>
           <strong>Embedded signing:</strong> where a sender embeds a

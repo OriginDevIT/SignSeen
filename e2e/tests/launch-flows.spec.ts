@@ -269,7 +269,10 @@ test("on-device verify: sealed ASCII85 document verifies valid in the browser", 
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   const signedRes = await api.get(doc.signed_file);
   expect(signedRes.ok()).toBeTruthy();
   const signedBytes = await signedRes.body();

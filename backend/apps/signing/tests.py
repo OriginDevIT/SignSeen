@@ -341,8 +341,12 @@ def test_signed_session_reports_signed_at_on_document():
     doc_id = sent["document"]["id"]
     token = _session_token(sent["sessions"][0]["id"])
 
-    # Pending: no signed time yet.
-    detail = client.get(f"/api/documents/{doc_id}/").json()
+    # Pending: no signed time yet. Tracking is sender-only (#433),
+    # so the anonymous sender presents the draft token.
+    draft_token = Document.objects.get(pk=doc_id).draft_token
+    detail = client.get(
+        f"/api/documents/{doc_id}/", HTTP_X_DRAFT_TOKEN=draft_token
+    ).json()
     assert detail["sessions"][0]["status"] == "pending"
     assert detail["sessions"][0]["signed_at"] is None
 
@@ -353,7 +357,9 @@ def test_signed_session_reports_signed_at_on_document():
     )
     assert response.status_code == 200
 
-    detail = client.get(f"/api/documents/{doc_id}/").json()
+    detail = client.get(
+        f"/api/documents/{doc_id}/", HTTP_X_DRAFT_TOKEN=draft_token
+    ).json()
     session = detail["sessions"][0]
     assert session["status"] == "signed"
     assert session["signed_at"] is not None
@@ -1448,12 +1454,12 @@ def test_signer_endpoints_ignore_stale_sender_token():
 
 
 @pytest.mark.django_db
-def test_public_document_view_ignores_stale_sender_token():
+def test_document_view_rejects_stale_sender_token():
     anon = APIClient()
     doc_id = upload_document(anon).json()["document"]["id"]
     response = _stale_client().get(f"/api/documents/{doc_id}/")
-    assert response.status_code == 200
-    assert response.json()["id"] == doc_id
+    assert response.status_code == 403
+    assert set(response.json()) == {"error"}
 
 
 @pytest.mark.django_db
@@ -1849,21 +1855,24 @@ def test_document_view_hides_counterparty_signing_url():
     assert owner_body["signing_url"] is None
     assert token not in json.dumps(owner_body)
 
-    # Anonymous: no signing URL field, and the token leaks nowhere.
+    # Anonymous: no tracking details at all (#433), and the token
+    # leaks nowhere.
     anon_response = APIClient().get(f"/api/documents/{doc_id}/")
-    assert anon_response.status_code == 200
-    assert "signing_url" not in anon_response.json()
+    assert anon_response.status_code == 403
+    assert set(anon_response.json()) == {"error"}
     assert token not in anon_response.content.decode()
 
-    # Stale-token requester degrades to anonymous (OptionalToken auth).
+    # Stale-token requester degrades to anonymous (OptionalToken
+    # auth) and is refused the same way.
     stale_response = _stale_client().get(f"/api/documents/{doc_id}/")
-    assert stale_response.status_code == 200
-    assert "signing_url" not in stale_response.json()
+    assert stale_response.status_code == 403
+    assert set(stale_response.json()) == {"error"}
 
     # A different authenticated account is not the owner.
     other = _auth_client(_make_account(email="other@example.com"))
-    other_body = other.get(f"/api/documents/{doc_id}/").json()
-    assert "signing_url" not in other_body
+    other_response = other.get(f"/api/documents/{doc_id}/")
+    assert other_response.status_code == 403
+    assert set(other_response.json()) == {"error"}
 
 
 @pytest.mark.django_db
@@ -2033,8 +2042,11 @@ def test_three_signer_document_seals_once_in_order():
     doc = Document.objects.get(pk=doc_id)
     assert doc.status == Document.Status.PENDING
     assert not doc.signed_file
-    # Anonymous detail is trimmed (#318): no file fields at all.
-    assert "signed_file" not in anon.get(f"/api/documents/{doc_id}/").json()
+    # Anonymous detail is refused (#433): no tracking details and
+    # no file fields.
+    anon_detail = anon.get(f"/api/documents/{doc_id}/")
+    assert anon_detail.status_code == 403
+    assert set(anon_detail.json()) == {"error"}
     # The per-session document endpoint still serves the ORIGINAL pdf -
     # nothing partially signed is downloadable as final.
     served = anon.get(f"/api/sessions/{tokens[0]}/document/")
@@ -2098,15 +2110,12 @@ def test_three_signer_document_seals_once_in_order():
     for session in SigningSession.objects.filter(document_id=doc_id):
         assert verify_chain(session) is True
 
-    # Anonymous document payload carries per-signer progress only:
-    # order and status, no names or email addresses (#318).
-    detail = anon.get(f"/api/documents/{doc_id}/").json()
-    assert [(s["status"], s["order"]) for s in detail["sessions"]] == [
-        ("signed", 0),
-        ("signed", 1),
-        ("signed", 2),
-    ]
-    assert all("signer_name" not in s for s in detail["sessions"])
+    # Anonymous document access carries nothing (#433): no title,
+    # status, dates, signer progress, names, or email addresses.
+    detail_response = anon.get(f"/api/documents/{doc_id}/")
+    assert detail_response.status_code == 403
+    assert set(detail_response.json()) == {"error"}
+    assert "signer.one@example.com" not in detail_response.content.decode()
 
 
 # ---------------------------------------------------------------------------

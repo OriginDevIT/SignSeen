@@ -37,3 +37,15 @@ describe("TermsPage summary and contents (#189)", () => {
     expect(html).toContain("10. General");
   });
 });
+
+describe("TermsPage tracking disclosure (#433)", () => {
+  it("says tracking details are sender-only and a bare link shows none", () => {
+    const html = renderToString(<TermsPage />);
+    expect(html).toContain(
+      "Document tracking details are available only to the sender account holder or a sender holding the document’s draft token"
+    );
+    expect(html).toContain(
+      "a bare tracking link does not show the document title, status, dates, or signer details"
+    );
+  });
+});
