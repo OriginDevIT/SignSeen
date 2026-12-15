@@ -36,9 +36,18 @@ const SCRIPT_SRC = "https://accounts.google.com/gsi/client";
  */
 export default function GoogleSignIn({
   onError,
+  termsPrivacyAcknowledged = false,
 }: {
   onError?: (message: string) => void;
+  /** Signup acknowledgment (#439), forwarded to the server; a
+   * first Google sign-in creates no account without it. */
+  termsPrivacyAcknowledged?: boolean;
 }) {
+  // The GIS callback is registered once; read the latest
+  // acknowledgment through a ref so checking the box after the
+  // button renders still counts.
+  const acknowledgedRef = useRef(termsPrivacyAcknowledged);
+  acknowledgedRef.current = termsPrivacyAcknowledged;
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const startedRef = useRef(false);
@@ -91,7 +100,7 @@ export default function GoogleSignIn({
             onError?.("Google sign-in was cancelled.");
             return;
           }
-          loginWithGoogle(response.credential)
+          loginWithGoogle(response.credential, acknowledgedRef.current)
             .then((result) => {
               if ("two_step_required" in result) {
                 setChallengeToken(result.challenge_token);

@@ -52,6 +52,9 @@ test("billing checkout: 4242 card -> return -> signed webhook -> Premium", async
   await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill(password);
+  await page
+    .getByRole("checkbox", { name: /I agree to the Terms of Service/ })
+    .check();
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
 

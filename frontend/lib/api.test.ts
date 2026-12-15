@@ -619,21 +619,23 @@ describe("setAlertsEnabled", () => {
       },
     };
     vi.mocked(fetch).mockResolvedValue(jsonResponse(payload, 201));
-    await signup("a@example.com", "longpassword1", " Ada ");
+    await signup("a@example.com", "longpassword1", " Ada ", true);
     let [, init] = vi.mocked(fetch).mock.calls[0];
     expect(JSON.parse(init?.body as string)).toEqual({
       email: "a@example.com",
       password: "longpassword1",
       name: "Ada",
+      terms_privacy_acknowledged: true,
     });
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({ ...payload, account: { ...payload.account, name: "" } }, 201)
     );
-    await signup("b@example.com", "longpassword1", "   ");
+    await signup("b@example.com", "longpassword1", "   ", true);
     [, init] = vi.mocked(fetch).mock.calls[1];
     expect(JSON.parse(init?.body as string)).toEqual({
       email: "b@example.com",
       password: "longpassword1",
+      terms_privacy_acknowledged: true,
     });
     setAuthToken(null);
   });
@@ -804,6 +806,22 @@ describe("loginWithGoogle", () => {
       id_token: "google-id-token-123",
     });
     expect(init?.headers.get("Authorization")).toBeNull();
+  });
+  it("sends the Terms and Privacy acknowledgment when given (#439)", async () => {
+    const { loginWithGoogle, setAuthToken } = await import("./api");
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        token: "tok-google",
+        account: { id: "1", email: "g@example.com", tier: "free", is_premium: false },
+      })
+    );
+    await loginWithGoogle("google-id-token-123", true);
+    const [, init] = vi.mocked(fetch).mock.calls[0];
+    expect(JSON.parse(init?.body as string)).toEqual({
+      id_token: "google-id-token-123",
+      terms_privacy_acknowledged: true,
+    });
+    setAuthToken(null);
   });
 });
 

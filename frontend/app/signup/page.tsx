@@ -50,6 +50,9 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Terms and Privacy acknowledgment (#439): unchecked by default,
+  // and no account - password or Google - is created without it.
+  const [acknowledged, setAcknowledged] = useState(false);
   // Annual premium is the default selection.
   const [plan, setPlan] = useState<"free" | "monthly" | "annual">("annual");
 
@@ -66,7 +69,7 @@ export default function SignupPage() {
     setError("");
     setBusy(true);
     try {
-      await signup(email.trim(), password, name);
+      await signup(email.trim(), password, name, acknowledged);
       if (plan === "free") {
         router.push("/dashboard");
         return;
@@ -212,7 +215,27 @@ export default function SignupPage() {
             Premium - $5/month
           </label>
         </fieldset>
-        <button type="submit" disabled={busy} style={button}>
+        <label
+          style={{
+            display: "flex",
+            gap: "0.5rem",
+            cursor: "pointer",
+            fontSize: "0.9rem",
+            alignItems: "flex-start",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={acknowledged}
+            onChange={(e) => setAcknowledged(e.target.checked)}
+            style={{ marginTop: "0.2rem" }}
+          />
+          <span>
+            I agree to the <a href="/terms">Terms of Service</a> and{" "}
+            <a href="/privacy">Privacy Policy</a>.
+          </span>
+        </label>
+        <button type="submit" disabled={busy || !acknowledged} style={button}>
           {busy
             ? "Creating…"
             : plan === "free"
@@ -220,12 +243,17 @@ export default function SignupPage() {
               : "Create account and continue to payment"}
         </button>
       </form>
-      <p style={{ fontSize: "0.85rem", opacity: 0.65, marginTop: "1rem" }}>
-        By creating an account you agree to the{" "}
-        <a href="/terms">Terms of Service</a> and{" "}
-        <a href="/privacy">Privacy Policy</a>.
-      </p>
-      <GoogleSignIn onError={setError} />
+      {acknowledged ? (
+        <GoogleSignIn
+          onError={setError}
+          termsPrivacyAcknowledged={acknowledged}
+        />
+      ) : (
+        <p style={{ fontSize: "0.85rem", opacity: 0.65, margin: 0 }}>
+          Check the Terms of Service and Privacy Policy box above to
+          create an account, including with Google.
+        </p>
+      )}
       <p style={{ fontSize: "0.9rem", opacity: 0.7, margin: 0 }}>
         Already have one? <a href="/login">Log in</a>
       </p>

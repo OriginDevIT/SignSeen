@@ -220,7 +220,7 @@ def test_password_reset_per_email_cap_across_addresses():
 @override_settings(SIGNUP_MAX_PER_IP_EMAIL=3)
 def test_signup_rate_limited_and_duplicate_stays_409():
     client = APIClient()
-    body = {"email": "new@example.com", "password": "longpassword1"}
+    body = {"email": "new@example.com", "password": "longpassword1", "terms_privacy_acknowledged": True}
     assert client.post(
         "/api/auth/signup/", body, format="json", REMOTE_ADDR="10.0.4.1"
     ).status_code == 201

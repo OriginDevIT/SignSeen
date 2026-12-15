@@ -128,6 +128,18 @@ class Account(AbstractBaseUser, PermissionsMixin):
     two_step_last_used_timestep = models.BigIntegerField(null=True, blank=True)
     # Signing alerts (viewed / expiring-soon emails) are a premium
     # feature; accounts can opt out. Default on for premium accounts.
+    # Terms and Privacy acknowledgment at signup (#439): the
+    # versions the account holder acknowledged and when. Blank /
+    # null for accounts created before acknowledgment recording
+    # (including operator-created accounts); every self-service
+    # signup path stamps them at creation.
+    terms_accepted_version = models.CharField(
+        max_length=32, blank=True, default=""
+    )
+    privacy_accepted_version = models.CharField(
+        max_length=32, blank=True, default=""
+    )
+    terms_privacy_accepted_at = models.DateTimeField(null=True, blank=True)
     alerts_enabled = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)

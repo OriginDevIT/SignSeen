@@ -129,6 +129,9 @@ test("send flow: draft shows in the dashboard and can be deleted", async ({
   await page.getByRole("radio", { name: "Free", exact: true }).click();
   await page.getByPlaceholder("Email").fill(email);
   await page.getByPlaceholder("Password (10+ characters)").fill("e2e-password-1234");
+  await page
+    .getByRole("checkbox", { name: /I agree to the Terms of Service/ })
+    .check();
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
 

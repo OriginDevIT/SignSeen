@@ -1360,7 +1360,7 @@ def test_login_claims_previously_anonymous_documents():
     client = APIClient()
     token = client.post(
         "/api/auth/signup/",
-        {"email": "claim@example.com", "password": "longpassword1"},
+        {"email": "claim@example.com", "password": "longpassword1", "terms_privacy_acknowledged": True},
         format="json",
     ).json()["token"]
     client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
@@ -1399,7 +1399,7 @@ def test_signer_archive_shows_documents_they_signed():
     client = APIClient()
     auth = client.post(
         "/api/auth/signup/",
-        {"email": "sig@example.com", "password": "longpassword1"},
+        {"email": "sig@example.com", "password": "longpassword1", "terms_privacy_acknowledged": True},
         format="json",
     ).json()["token"]
     client.credentials(HTTP_AUTHORIZATION=f"Token {auth}")
@@ -1541,7 +1541,7 @@ def test_signer_email_at_completion_sends_copy_and_links_archive():
     account_client = APIClient()
     auth = account_client.post(
         "/api/auth/signup/",
-        {"email": "jane-copy@example.com", "password": "longpassword1"},
+        {"email": "jane-copy@example.com", "password": "longpassword1", "terms_privacy_acknowledged": True},
         format="json",
     ).json()["token"]
     account_client.credentials(HTTP_AUTHORIZATION=f"Token {auth}")

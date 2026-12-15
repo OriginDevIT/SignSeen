@@ -17,7 +17,7 @@ def test_reset_token_rejected_past_timeout_accepted_within():
     client = APIClient()
     assert client.post(
         "/api/auth/signup/",
-        {"email": "owner@example.com", "password": "longpassword1"},
+        {"email": "owner@example.com", "password": "longpassword1", "terms_privacy_acknowledged": True},
         format="json",
     ).status_code == 201
     mail.outbox.clear()

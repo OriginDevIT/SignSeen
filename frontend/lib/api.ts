@@ -762,6 +762,11 @@ export interface AccountInfo {
   two_step_enabled: boolean;
   /** Control of the email address has been proven (#309). */
   email_verified: boolean;
+  /** Terms / Privacy versions acknowledged at signup (#439);
+   * blank / null for accounts created before recording. */
+  terms_accepted_version: string;
+  privacy_accepted_version: string;
+  terms_privacy_accepted_at: string | null;
 }
 
 interface AuthResult {
@@ -779,9 +784,16 @@ export type LoginResult =
 export async function signup(
   email: string,
   password: string,
-  name?: string
+  name?: string,
+  termsPrivacyAcknowledged = false
 ): Promise<AuthResult> {
-  const body: Record<string, string> = { email, password };
+  // The acknowledgment (#439) rides on the wire exactly as the
+  // server checks it: no account is created without true.
+  const body: Record<string, string | boolean> = {
+    email,
+    password,
+    terms_privacy_acknowledged: termsPrivacyAcknowledged,
+  };
   // Name is optional: omitted when blank so older flows are untouched.
   if (name && name.trim()) body.name = name.trim();
   const result = await req<AuthResult>(
@@ -843,13 +855,23 @@ export async function completeTwoStepLogin(
  * The account is keyed by the verified Google email, so this links to
  * an existing password account with the same email. A two-step
  * account answers with a challenge token, like password login. */
-export async function loginWithGoogle(idToken: string): Promise<LoginResult> {
+export async function loginWithGoogle(
+  idToken: string,
+  termsPrivacyAcknowledged = false
+): Promise<LoginResult> {
+  // Acknowledgment (#439) is sent only when given: the login page
+  // signs existing accounts in without it, and the server refuses
+  // to create a new account without it.
+  const body: Record<string, string | boolean> = { id_token: idToken };
+  if (termsPrivacyAcknowledged) {
+    body.terms_privacy_acknowledged = true;
+  }
   const result = await req<LoginResult>(
     "/api/auth/google/",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id_token: idToken }),
+      body: JSON.stringify(body),
     },
     { auth: false }
   );
