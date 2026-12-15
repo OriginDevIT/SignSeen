@@ -14,6 +14,34 @@ describe("TermsPage premium list (#187)", () => {
   });
 });
 
+describe("TermsPage regulated data and breach notification (#435)", () => {
+  it("prohibits HIPAA PHI unless a BAA is in place and states BAAs are not offered by default", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain("do not submit protected health information (PHI)");
+    expect(html).toContain("unless a business associate agreement (BAA) covering that use is in place");
+    expect(html).toContain("Business associate agreements are not offered by default");
+    expect(html).toContain("unless a separate written agreement provides otherwise, the hosted service must not be used for PHI");
+  });
+
+  it("addresses other highly sensitive data and sender responsibility in acceptable use", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain("submit regulated or highly sensitive data in violation of the regulated-data rule below");
+    expect(html).toContain("full payment-card numbers, financial account credentials, passwords, and government-issued identification numbers");
+    expect(html).toContain("As the sender, you are responsible for deciding what your documents contain and whether submitting them is lawful");
+  });
+
+  it("states breach notification process, recipients, and timing without undue delay", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain("if we confirm a security incident involving unauthorized access to, or unauthorized disclosure of, personal information or documents");
+    expect(html).toContain("we will notify the affected account holders");
+    expect(html).toContain("without undue delay after confirmation");
+    expect(html).toContain("the nature of the incident, the categories of information affected, the measures taken or planned, and how to contact us");
+    expect(html).toContain("any notifications to regulators that the law requires of us as operator");
+    expect(html).toContain("assess and meet any notification duties you owe to your signers");
+    expect(html).not.toContain("72 hours");
+  });
+});
+
 describe("TermsPage summary and contents (#189)", () => {
   it("renders a plain-language summary covering the service, tiers, verification, and governing law", () => {
     const html = renderToString(<TermsPage />);

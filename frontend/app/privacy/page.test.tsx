@@ -47,6 +47,34 @@ describe("Privacy page Google sign-in disclosure (#209)", () => {
   });
 });
 
+describe("Privacy page regulated data and breach notification (#435)", () => {
+  it("prohibits HIPAA PHI unless a BAA is in place and states BAAs are not offered by default", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("must not be used for protected health information (PHI)");
+    expect(html).toContain("unless a business associate agreement (BAA) covering that use is in place");
+    expect(html).toContain("Business associate agreements are not offered by default");
+    expect(html).toContain("unless a separate written agreement provides otherwise, do not submit PHI");
+  });
+
+  it("addresses other highly sensitive data and sender and operator responsibilities", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("full payment-card numbers, financial account credentials, passwords, and government-issued identification numbers");
+    expect(html).toContain("The sender is responsible for deciding what a document contains and whether submitting it is lawful");
+    expect(html).toContain("as operator, we protect the data we hold as described in this section");
+  });
+
+  it("states breach notification process, recipients, and timing without undue delay", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("if we confirm a security incident involving unauthorized access to, or unauthorized disclosure of, personal information or documents");
+    expect(html).toContain("we will notify the affected account holders");
+    expect(html).toContain("without undue delay after confirmation");
+    expect(html).toContain("the nature of the incident, the categories of information affected, the measures taken or planned, and how to contact us at support@getsignseen.com");
+    expect(html).toContain("any notifications to regulators that the law requires of us as operator");
+    expect(html).toContain("assess and meet any notification duties they owe to their signers");
+    expect(html).not.toContain("72 hours");
+  });
+});
+
 describe("Privacy page witness-photo disclosure (#430)", () => {
   it("states no biometric analysis and describes EXIF handling", () => {
     const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");

@@ -215,6 +215,50 @@ export default function PrivacyPage() {
         but the protections above are implemented in the service
         itself, not just promised here.
       </p>
+      <p>
+        <strong>Regulated and highly sensitive data:</strong> the hosted
+        service must not be used for protected health information (PHI)
+        subject to the U.S. Health Insurance Portability and
+        Accountability Act (HIPAA) unless a business associate
+        agreement (BAA) covering that use is in place. Business
+        associate agreements are not offered by default, and no BAA
+        arises from using the service; unless a separate written
+        agreement provides otherwise, do not submit PHI through the
+        hosted service. Senders must also take the same care with other
+        highly sensitive data, such as full payment-card numbers,
+        financial account credentials, passwords, and government-issued
+        identification numbers, and with any other data subject to
+        heightened legal protection: submit it only where the sender has
+        confirmed that the service is appropriate for it, has a lawful
+        basis to share it, and includes only the data needed for the
+        signing. The sender is responsible for deciding what a document
+        contains and whether submitting it is lawful; as operator, we
+        protect the data we hold as described in this section and may
+        remove documents submitted in violation of the Terms.
+      </p>
+      <p>
+        <strong>Breach notification:</strong> if we confirm a security
+        incident involving unauthorized access to, or unauthorized
+        disclosure of, personal information or documents held by the
+        hosted service, we will investigate and take reasonable steps
+        to contain it, and we will notify the affected account holders -
+        and, where the affected sender has no account, that sender
+        where we hold a contact address for them - without undue delay
+        after confirmation. Notice will be sent to the email address on
+        the account, or posted on the service where email notice is not
+        available, and will describe, as known at the time, the nature
+        of the incident, the categories of information affected, the
+        measures taken or planned, and how to contact us at
+        support@getsignseen.com. We will also make any notifications to
+        regulators that the law requires of us as operator. Senders
+        must keep their contact email address current, tell us promptly
+        if they suspect their account, API keys, or documents have been
+        compromised, and assess and meet any notification duties they
+        owe to their signers, to affected individuals, or to regulators
+        for their documents; we will provide reasonable cooperation for
+        that assessment. Nothing in this policy delays a notification
+        that the law requires sooner.
+      </p>
 
       <h2>5. How long we keep it</h2>
       <ul>
