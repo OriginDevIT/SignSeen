@@ -329,6 +329,50 @@ def _parse_reminders_enabled(data):
     return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _affirmed(data, key) -> bool:
+    """An explicit affirmation on the wire (#429): JSON true, or the
+    form-string spellings the multipart intakes accept. Anything
+    else - absent, false, a stray string - is not an affirmation."""
+    raw = data.get(key) if hasattr(data, "get") else None
+    if raw is True:
+        return True
+    return isinstance(raw, str) and raw.strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+# The signer affirmations required before a signature is accepted
+# (#429), in ceremony order: assent to the hosted Terms and Privacy
+# notice, explicit consent to sign electronically, and confirmation
+# of being 18 or older. Photo consent stays separate and is only
+# required when a photo is submitted.
+SIGNER_AFFIRMATIONS = (
+    (
+        "terms_privacy_assent",
+        "terms_privacy_assent is required: the signer must agree to "
+        "the Terms and Privacy notice before signing",
+    ),
+    (
+        "electronic_signing_consent",
+        "electronic_signing_consent is required: the signer must "
+        "consent to sign electronically before signing",
+    ),
+    (
+        "age_18_confirmation",
+        "age_18_confirmation is required: the signer must confirm "
+        "they are 18 or older before signing",
+    ),
+)
+
+SENDER_AGE_REPRESENTATION_ERROR = (
+    "sender_age_representation is required: the sender must "
+    "represent that each signer is 18 or older"
+)
+
+
 def _error(message: str, code=status.HTTP_400_BAD_REQUEST) -> Response:
     return Response({"error": message}, status=code)
 
@@ -1112,7 +1156,7 @@ def confirm_sender_verification(request, doc_id):
 
 
 
-def send_draft(doc, account):
+def send_draft(doc, account, sender_age_representation=False):
     """Shared send core (#89 web flow + #260 public API): turn a draft
     into a pending document.
 
@@ -1129,6 +1173,11 @@ def send_draft(doc, account):
     """
     if doc.status != Document.Status.DRAFT:
         return None, _error("only a draft can be sent", 409)
+    # Sender representation (#429): sending is only possible when
+    # the sender represents that each signer is 18 or older. The
+    # representation is recorded in each session's audit trail.
+    if not sender_age_representation:
+        return None, _error(SENDER_AGE_REPRESENTATION_ERROR)
     is_premium = (
         account is not None
         and getattr(account, "is_authenticated", False)
@@ -1206,6 +1255,7 @@ def send_draft(doc, account):
                     "signer_name": session.signer_name,
                     "signer_email": session.signer_email,
                     "order": session.order,
+                    "sender_age_representation": True,
                 },
             )
             sessions.append(session)
@@ -1253,7 +1303,13 @@ def send_document(request, doc_id):
     if not _is_draft_editor(request, doc):
         return _error("only the sender can send this draft", 403)
     account = request.user if request.user.is_authenticated else None
-    sessions, err = send_draft(doc, account)
+    sessions, err = send_draft(
+        doc,
+        account,
+        sender_age_representation=_affirmed(
+            request.data, "sender_age_representation"
+        ),
+    )
     if err is not None:
         return err
     return Response(
@@ -1588,6 +1644,10 @@ def create_session(request, doc_id):
         signer_name = clean_signer_name(request.data.get("signer_name"))
     except ValueError as exc:
         return _error(str(exc))
+    # Adding a signer carries the same sender representation as
+    # the send step (#429): the added signer is 18 or older.
+    if not _affirmed(request.data, "sender_age_representation"):
+        return _error(SENDER_AGE_REPRESENTATION_ERROR)
     try:
         check_can_create_session(doc, signer_email)
     except LimitExceeded as exc:
@@ -1611,6 +1671,7 @@ def create_session(request, doc_id):
             "signer_name": session.signer_name,
             "signer_email": session.signer_email,
             "order": session.order,
+            "sender_age_representation": True,
         },
     )
     # Email delivery (#13): a pre-defined signer whose session is
@@ -1796,6 +1857,17 @@ def submit_signature(request, token):
     if not session.is_usable():
         return _error("session is expired or already signed", 410)
 
+    # Signer assent (#429): no signature is accepted without the
+    # pre-signing affirmations - Terms/Privacy assent, explicit
+    # electronic-signing consent, and 18+ confirmation. Client
+    # gating alone is not enforcement, so each is checked here and
+    # recorded in the audit trail below.
+    affirmations = {}
+    for key, message in SIGNER_AFFIRMATIONS:
+        if not _affirmed(request.data, key):
+            return _error(message)
+        affirmations[key] = True
+
     try:
         signature_png = _decode_data_url(request.data.get("signature", ""), "signature")
     except ValueError as exc:
@@ -1868,10 +1940,23 @@ def submit_signature(request, token):
             with open(photo_path, "wb") as f:
                 f.write(photo_png)
 
+        # The assent/consent/age affirmations are their own audit
+        # event (#429), chained immediately before the submission
+        # they authorize; photo consent stays a separate field on
+        # the submission itself.
+        record_event(
+            session,
+            "signer.consent",
+            {
+                "document_id": str(doc.id),
+                **affirmations,
+            },
+        )
         submitted = record_event(
             session,
             "signature.submitted",
             {
+                **affirmations,
                 "signature_sha256": sig_digest,
                 "signature_file": sig_name,
                 "photo_sha256": photo_digest,

@@ -20,6 +20,7 @@ from apps.accounts.models import Account
 from apps.signing.models import Document, DocumentField, SigningSession
 from apps.signing.tests import (
     SIG_DATA_URL,
+    SIGNER_AFFIRMATIONS,
     _auth_client,
     _make_account,
     _session_token,
@@ -56,7 +57,7 @@ def _send(client, doc_id, token=None):
     if token:
         headers["HTTP_X_DRAFT_TOKEN"] = token
     return client.post(
-        f"/api/documents/{doc_id}/send/", {}, format="json", **headers
+        f"/api/documents/{doc_id}/send/", {"sender_age_representation": True}, format="json", **headers
     )
 
 
@@ -368,7 +369,7 @@ def test_owner_can_delete_signed_and_expired_documents():
     token = _session_token(sent.json()["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL},
+        {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     signed = Document.objects.get(pk=signed_id)

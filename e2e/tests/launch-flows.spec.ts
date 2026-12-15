@@ -11,6 +11,7 @@ import {
   sealCeremony,
   signingLinkFromMail,
   waitForMail,
+  acceptSenderAgeRepresentation,
 } from "./helpers";
 
 // Launch-flow coverage (#423): sender email confirmation, signer
@@ -43,6 +44,9 @@ test("sender confirmation: send blocked until the emailed code is confirmed, wro
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
 
+  // Sender representation (#429) first, so the disabled state below
+  // is the email confirmation gate alone.
+  await acceptSenderAgeRepresentation(page);
   // Anonymous sender: the confirmation panel is up and Send is
   // disabled before any code is requested.
   await expect(page.getByText("Confirm your email first")).toBeVisible();

@@ -102,13 +102,14 @@ describe("uploadDocument", () => {
 describe("createSession", () => {
   it("posts JSON to the document sessions endpoint", async () => {
     vi.mocked(fetch).mockResolvedValue(jsonResponse({ token: "tok" }, 201));
-    const result = await createSession("doc-1", "Jane", "j@example.com");
+    const result = await createSession("doc-1", "Jane", "j@example.com", true);
     expect(result.token).toBe("tok");
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(url).toContain("/api/documents/doc-1/sessions/");
     expect(JSON.parse(init?.body as string)).toMatchObject({
       signer_name: "Jane",
       signer_email: "j@example.com",
+      sender_age_representation: true,
     });
   });
 });
@@ -130,6 +131,9 @@ describe("submitSignature", () => {
       signature: "data:image/png;base64,AAA",
       photo: "data:image/png;base64,BBB",
       photoConsent: true,
+      termsPrivacyAssent: true,
+      electronicSigningConsent: true,
+      age18Confirmation: true,
       deviceInfo,
     });
     expect(result.status).toBe("signed");
@@ -139,6 +143,9 @@ describe("submitSignature", () => {
     expect(body.signature).toBe("data:image/png;base64,AAA");
     expect(body.photo).toBe("data:image/png;base64,BBB");
     expect(body.photo_consent).toBe(true);
+    expect(body.terms_privacy_assent).toBe(true);
+    expect(body.electronic_signing_consent).toBe(true);
+    expect(body.age_18_confirmation).toBe(true);
     expect(body.device_info).toEqual(deviceInfo);
   });
 
@@ -160,6 +167,11 @@ describe("submitSignature", () => {
     const [, init] = vi.mocked(fetch).mock.calls[0];
     const body = JSON.parse(init?.body as string);
     expect(body.photo_consent).toBe(false);
+    // Affirmations not given are sent as false, never omitted: the
+    // server rejects the submit on each one (#429).
+    expect(body.terms_privacy_assent).toBe(false);
+    expect(body.electronic_signing_consent).toBe(false);
+    expect(body.age_18_confirmation).toBe(false);
   });
 });
 
@@ -1254,12 +1266,15 @@ describe("send flow drafts (#89)", () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({ document: { id: "doc-1", status: "pending" }, sessions: [] })
     );
-    const result = await sendDocument("doc-1", "tok-1");
+    const result = await sendDocument("doc-1", "tok-1", true);
     expect(result.document.status).toBe("pending");
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(url).toContain("/api/documents/doc-1/send/");
     expect(init?.method).toBe("POST");
     expect((init?.headers as Headers).get("X-Draft-Token")).toBe("tok-1");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      sender_age_representation: true,
+    });
   });
 
   it("patchDocument patches the draft with the draft token", async () => {

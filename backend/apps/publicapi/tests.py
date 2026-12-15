@@ -25,6 +25,12 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 SIG_DATA_URL = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode()
+# Pre-signing affirmations (#429) every sign submit must carry.
+SIGNER_AFFIRMATIONS = {
+    "terms_privacy_assent": True,
+    "electronic_signing_consent": True,
+    "age_18_confirmation": True,
+}
 
 
 def make_pdf_bytes(text="Test document") -> bytes:
@@ -69,7 +75,7 @@ def _create_doc(client, title="Contract", signers=None, sender_email=None):
 
 
 def _send_doc(client, doc_id):
-    return client.post(f"/api/v1/documents/{doc_id}/send/", {}, format="json")
+    return client.post(f"/api/v1/documents/{doc_id}/send/", {"sender_age_representation": True}, format="json")
 
 
 def _session_token(session_id):
@@ -79,7 +85,7 @@ def _session_token(session_id):
 def _sign_session(client, token):
     return client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
 
@@ -474,3 +480,18 @@ def test_openapi_spec_matches_the_routes():
         if path.startswith("/api/v1/")
     }
     assert live <= documented, f"undocumented v1 routes: {live - documented}"
+
+
+@pytest.mark.django_db
+def test_public_api_send_requires_sender_age_representation():
+    account = _make_account()
+    client, _ = _api_client(account)
+    doc_id = _create_doc(client).json()["id"]
+    response = client.post(
+        f"/api/v1/documents/{doc_id}/send/", {}, format="json"
+    )
+    assert response.status_code == 400
+    assert "sender_age_representation" in response.json()["error"]
+    assert Document.objects.get(pk=doc_id).status == "draft"
+    # With the representation the same send succeeds.
+    assert _send_doc(client, doc_id).status_code == 201

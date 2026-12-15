@@ -32,6 +32,10 @@ interface PhotoStepProps {
   requiredBy?: string;
   /** All required document fields are complete. */
   fieldsComplete: boolean;
+  /** Pre-signing assent, electronic-signing consent, and 18+
+   * confirmation are all given (#429). Submit stays blocked
+   * without them, whatever the photo state. */
+  assentComplete: boolean;
   /** Submit the ceremony. */
   onSubmit: () => void;
   /** Style for the submit button (sender branding). */
@@ -69,6 +73,7 @@ export default function PhotoStep({
   photoRequired = false,
   requiredBy,
   fieldsComplete,
+  assentComplete,
   onSubmit,
   submitStyle,
 }: PhotoStepProps) {
@@ -89,6 +94,7 @@ export default function PhotoStep({
   // consent after attaching a photo, submit stays disabled instead of
   // failing against the server-side consent check.
   const submitBlocked =
+    !assentComplete ||
     !fieldsComplete ||
     (photoRequired && !photoUrl) ||
     (photoUrl !== null && !photoConsent);
@@ -102,7 +108,9 @@ export default function PhotoStep({
     <section style={{ display: "grid", gap: "1rem" }}>
       <h2 style={{ margin: 0 }}>2. Seen - snap a witness photo</h2>
       <p style={{ opacity: 0.7, margin: 0 }}>
-        A quick photo of you signing acts as a photographic witness. Optional, but recommended.
+        {photoRequired
+          ? "A quick photo of you signing acts as a photographic witness, and the sender requires it for this signing."
+          : "A quick photo of you signing acts as a photographic witness. Optional, but recommended."}
       </p>
       <input
         ref={photoInputRef}
@@ -166,8 +174,16 @@ export default function PhotoStep({
       {photoRequired && !photoUrl && (
         <p style={{ opacity: 0.65, margin: 0, fontSize: "0.9rem" }}>
           {requiredBy
-            ? `${requiredBy} requires a witness photo to complete this signing.`
-            : "A witness photo is required before you can submit."}
+            ? `${requiredBy} requires a witness photo to complete this signing. `
+            : "A witness photo is required before you can submit. "}
+          Declining the photo means declining this signing path - you
+          cannot complete this signing without it.
+        </p>
+      )}
+      {!assentComplete && (
+        <p style={{ opacity: 0.65, margin: 0, fontSize: "0.9rem" }}>
+          The pre-signing assent, electronic-signing consent, and 18+
+          confirmation are required before you can submit.
         </p>
       )}
       {photoUrl && !photoConsent && (

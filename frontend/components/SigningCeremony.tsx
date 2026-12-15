@@ -306,6 +306,17 @@ export default function SigningCeremony({
   const [signatureUrl, setSignatureUrl] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoConsent, setPhotoConsent] = useState(false);
+  // Pre-signing affirmations (#429): Terms/Privacy assent, explicit
+  // electronic-signing consent, and 18+ confirmation. All three gate
+  // the start of signing and the final submit; the server checks
+  // them again and records them in the audit trail. Photo consent
+  // above stays separate.
+  const [termsPrivacyAssent, setTermsPrivacyAssent] = useState(false);
+  const [electronicSigningConsent, setElectronicSigningConsent] =
+    useState(false);
+  const [age18Confirmation, setAge18Confirmation] = useState(false);
+  const assentComplete =
+    termsPrivacyAssent && electronicSigningConsent && age18Confirmation;
   const [cameraOpen, setCameraOpen] = useState(false);
   const [result, setResult] = useState<SignResult | null>(null);
   const [copyEmail, setCopyEmail] = useState("");
@@ -446,7 +457,10 @@ export default function SigningCeremony({
     };
   }, [step, token]);
 
-  const startSigning = () => setStep("sign");
+  const startSigning = () => {
+    if (!assentComplete) return;
+    setStep("sign");
+  };
 
   const confirmSignature = () => {
     // A signature already chosen (drawn here or reused from a field
@@ -573,6 +587,12 @@ export default function SigningCeremony({
   };
 
   const submit = async () => {
+    if (!assentComplete) {
+      setError(
+        "The pre-signing assent, electronic-signing consent, and 18+ confirmation are required before you can submit."
+      );
+      return;
+    }
     setError("");
     setStep("submitting");
     try {
@@ -580,6 +600,9 @@ export default function SigningCeremony({
         signature: signatureUrl,
         photo: photoUrl ?? undefined,
         photoConsent: photoUrl ? photoConsent : undefined,
+        termsPrivacyAssent,
+        electronicSigningConsent,
+        age18Confirmation,
         deviceInfo: collectDeviceInfo(),
         fieldValues: sessionFields
           .filter(
@@ -748,7 +771,100 @@ export default function SigningCeremony({
           >
             View document (PDF)
           </a>
-          <button onClick={startSigning} style={brandBtn}>
+          <div
+            style={{
+              border: "1px solid #e5e7eb",
+              borderRadius: 12,
+              padding: "1rem",
+              display: "grid",
+              gap: "0.75rem",
+            }}
+          >
+            <strong>Before you sign</strong>
+            <p style={{ margin: 0, opacity: 0.75, fontSize: "0.95rem" }}>
+              You are about to sign this document electronically. Your
+              signature, the time you sign, and the confirmations below
+              are recorded in the signing audit trail. Please review the{" "}
+              <a href="/terms" target="_blank" rel="noreferrer">
+                Terms of Service
+              </a>{" "}
+              and{" "}
+              <a href="/privacy" target="_blank" rel="noreferrer">
+                Privacy Policy
+              </a>{" "}
+              before signing. Signing is for people who are 18 or older.
+            </p>
+            <label
+              style={{
+                display: "flex",
+                gap: "0.5rem",
+                alignItems: "flex-start",
+                fontSize: "0.95rem",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={termsPrivacyAssent}
+                onChange={(e) => setTermsPrivacyAssent(e.target.checked)}
+                style={{ marginTop: "0.2rem" }}
+              />
+              <span>I agree to the Terms of Service and Privacy Policy.</span>
+            </label>
+            <label
+              style={{
+                display: "flex",
+                gap: "0.5rem",
+                alignItems: "flex-start",
+                fontSize: "0.95rem",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={electronicSigningConsent}
+                onChange={(e) =>
+                  setElectronicSigningConsent(e.target.checked)
+                }
+                style={{ marginTop: "0.2rem" }}
+              />
+              <span>
+                I consent to sign this document electronically and to
+                receive signing records electronically.
+              </span>
+            </label>
+            <label
+              style={{
+                display: "flex",
+                gap: "0.5rem",
+                alignItems: "flex-start",
+                fontSize: "0.95rem",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={age18Confirmation}
+                onChange={(e) => setAge18Confirmation(e.target.checked)}
+                style={{ marginTop: "0.2rem" }}
+              />
+              <span>I confirm that I am 18 years of age or older.</span>
+            </label>
+            {!assentComplete && (
+              <p style={{ margin: 0, opacity: 0.65, fontSize: "0.9rem" }}>
+                Check all three boxes to start signing.
+              </p>
+            )}
+          </div>
+          <button
+            onClick={startSigning}
+            disabled={!assentComplete}
+            style={{
+              ...brandBtn,
+              opacity: assentComplete ? 1 : 0.45,
+              cursor: assentComplete ? "pointer" : "not-allowed",
+            }}
+          >
             Start signing
           </button>
           {/* Embedded mode (#262): no continue-on-your-phone QR -
@@ -1086,6 +1202,7 @@ export default function SigningCeremony({
           photoRequired={photoRequired}
           requiredBy={session?.sender_email}
           fieldsComplete={!hasFields || allFieldsComplete}
+          assentComplete={assentComplete}
           onSubmit={submit}
           submitStyle={brandBtn}
         />

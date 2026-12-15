@@ -6,8 +6,7 @@ import {
   documentIdForToken,
   apiContext,
   confirmSenderEmail,
-  recordGalleryDoc,
-} from "./helpers";
+  recordGalleryDoc, acceptSignerAssent } from "./helpers";
 
 // Manual test script §D, plus the stale-sender-token regression from
 // issue #31: a signing link must keep working when the browser holds a
@@ -65,6 +64,7 @@ test("empty signature: Looks good without ink stays on the sign step", async ({
   const signer = await signerContext.newPage();
   try {
     await signer.goto(signingUrl);
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     await expect(signer.locator("canvas")).toBeVisible();
     await signer.getByRole("button", { name: /Looks good/ }).click();
@@ -186,7 +186,10 @@ test("second signing session on one document: API 409", async ({
   const docId = await documentIdForToken(token);
   const api = await apiContext();
   const res = await api.post(`/api/documents/${docId}/sessions/`, {
-    data: { signer_email: `e2e-second-2-${id}@example.com` },
+    data: {
+      signer_email: `e2e-second-2-${id}@example.com`,
+      sender_age_representation: true,
+    },
   });
   expect(res.status()).toBe(409);
   // A free document's second session is the sender only (#89).
@@ -215,6 +218,7 @@ test("regression: a stale sender token in localStorage must not break a signing 
     );
     await signer.goto(signingUrl);
     await expect(signer.getByText(`E2E Stale ${id}`)).toBeVisible();
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     await expect(signer.locator("canvas")).toBeVisible();
   } finally {

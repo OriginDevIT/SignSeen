@@ -77,6 +77,10 @@ export default function SendPage() {
   const [verifyCode, setVerifyCode] = useState("");
   const [verifyCodeSent, setVerifyCodeSent] = useState(false);
   const [verifyWorking, setVerifyWorking] = useState(false);
+  // Sender representation (#429): each signer is 18 or older.
+  // Required before the send; recorded in the audit trail.
+  const [senderAgeRepresentation, setSenderAgeRepresentation] =
+    useState(false);
   const [accountName, setAccountName] = useState("");
   const [isPremium, setIsPremium] = useState(false);
   // Whether the session check has settled. Until it does, the page
@@ -462,11 +466,15 @@ export default function SendPage() {
   };
 
   const send = async () => {
-    if (!draft) return;
+    if (!draft || !senderAgeRepresentation) return;
     setError("");
     setWorking(true);
     try {
-      const result = await sendDocument(draft.id, getDraftToken(draft.id));
+      const result = await sendDocument(
+        draft.id,
+        getDraftToken(draft.id),
+        senderAgeRepresentation
+      );
       setSessions(result.sessions);
       setSendResult(draft.id, result.sessions);
       // The draft token stays in sessionStorage after send (#308):
@@ -1148,6 +1156,32 @@ export default function SendPage() {
             Sending creates one signing session per signer, in the order
             above, and emails each signer their link and the document.
           </p>
+          <label
+            style={{
+              display: "flex",
+              gap: "0.5rem",
+              alignItems: "flex-start",
+              fontSize: "0.95rem",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={senderAgeRepresentation}
+              onChange={(e) => setSenderAgeRepresentation(e.target.checked)}
+              style={{ marginTop: "0.2rem" }}
+            />
+            <span>
+              I represent that each signer is 18 years of age or older.
+            </span>
+          </label>
+          {!senderAgeRepresentation && (
+            <p style={{ margin: 0, opacity: 0.65, fontSize: "0.9rem" }}>
+              Check the box above to send. Signing is for people who are
+              18 or older, and each signer confirms their age before
+              signing.
+            </p>
+          )}
           {needsSenderVerification && (
             <div
               style={{
@@ -1234,7 +1268,9 @@ export default function SendPage() {
           <button
             type="button"
             onClick={send}
-            disabled={working || needsSenderVerification}
+            disabled={
+              working || needsSenderVerification || !senderAgeRepresentation
+            }
             style={{
               padding: "0.8rem",
               fontSize: "1.05rem",
@@ -1245,10 +1281,13 @@ export default function SendPage() {
               borderRadius: 8,
               cursor: working
                 ? "wait"
-                : needsSenderVerification
+                : needsSenderVerification || !senderAgeRepresentation
                   ? "not-allowed"
                   : "pointer",
-              opacity: needsSenderVerification ? 0.5 : 1,
+              opacity:
+                needsSenderVerification || !senderAgeRepresentation
+                  ? 0.5
+                  : 1,
             }}
           >
             {working ? "Sending…" : "Send document"}

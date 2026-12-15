@@ -36,10 +36,11 @@ Recorded with `record_event` in `backend/apps/signing/views.py`
 
 | Event | When it is recorded |
 | --- | --- |
-| `session.created` | A signing session is created at send time (one per signer). |
+| `session.created` | A signing session is created at send time (one per signer). Payload includes `sender_age_representation`: the sender represented that each signer is 18 or older, which the send requires. |
 | `signer.email_provided` | A signer supplies their own email at completion. |
 | `signing.viewed` | A signer opens a live pending session for the first time (`viewed_at` is stamped; the first view also fires the `document.viewed` webhook event). |
-| `signature.submitted` | A signer submits their signature. Payload: signature SHA-256 and file, photo SHA-256 and file (when a photo was attached), `photo_consent`, the photo EXIF assessment (`photo_assurance`: `full` / `reduced` with reason), the raw device info, and the signer email. |
+| `signer.consent` | A signer submits, immediately before `signature.submitted`. Payload: `terms_privacy_assent`, `electronic_signing_consent`, and `age_18_confirmation`, each true - the server rejects a submission without all three. Photo consent is separate and stays on `signature.submitted`. |
+| `signature.submitted` | A signer submits their signature. Payload: signature SHA-256 and file, photo SHA-256 and file (when a photo was attached), `photo_consent`, the three signer affirmations above, the photo EXIF assessment (`photo_assurance`: `full` / `reduced` with reason), the raw device info, and the signer email. |
 | `field.completed` | One event per completed field: field id, type, page, session, signer name, and the value (or the value's SHA-256 and file for image values). |
 | `document.sealed` | The last signer signs and the document seals. Payload carries the sealed file's hash only in the follow-up `sealed_file.recorded` event (the sealed event's hash is printed on the certificate before the file exists, so the file hash cannot be inside it). |
 | `sealed_file.recorded` | Recorded right after sealing, carrying the sealed file's hash. |
