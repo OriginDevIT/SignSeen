@@ -21,3 +21,26 @@ describe("SupportPage site navigation (#164)", () => {
     expect(html).toContain("Support");
   });
 });
+
+describe("SupportPage retention and photo deletion (#438)", () => {
+  it("states the 180-day suspension and removal 180 days after expiry", () => {
+    const html = renderToString(<SupportPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "the account is suspended for 180 days, then expires, and stored documents are removed 180 days after expiry"
+    );
+  });
+
+  it("explains counterparty copies and deletion-request routing", () => {
+    const html = renderToString(<SupportPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "signing record and is deleted when that record is deleted"
+    );
+    expect(html).toContain("The sender can delete the document from their dashboard");
+    expect(html).toContain(
+      "a signer without an account can ask the sender, or contact support@getsignseen.com"
+    );
+    expect(html).toContain(
+      "copies already delivered to the sender, the signer, or anyone they shared it with cannot be recalled or erased by deleting the record here"
+    );
+  });
+});

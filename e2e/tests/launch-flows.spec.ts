@@ -294,7 +294,7 @@ test("on-device verify: sealed ASCII85 document verifies valid in the browser", 
   });
   await page.getByRole("button", { name: "Verify on this device" }).click();
   await expect(
-    page.getByText("Valid - this is a genuine document sealed by SignSeen."),
+    page.getByText("Valid - this file matches the sealed record."),
   ).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
   await expect(

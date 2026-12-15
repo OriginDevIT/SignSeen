@@ -61,7 +61,7 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   await page.getByRole("button", { name: "Verify this document" }).click();
   await expect(
     page.getByText(
-      "Valid - this is a genuine document sealed by SignSeen.",
+      "Valid - this file matches the sealed record.",
     ),
   ).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
@@ -77,7 +77,7 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   await page.getByRole("button", { name: "Verify this document" }).click();
   await expect(
     page.getByText(
-      "Invalid - this file could not be verified as a document sealed by SignSeen.",
+      "Invalid - this file does not match a sealed record.",
     ),
   ).toBeVisible();
   await expect(
