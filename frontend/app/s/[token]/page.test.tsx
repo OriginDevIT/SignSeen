@@ -99,8 +99,28 @@ async function renderIntro() {
   await screen.findByText("Contract");
 }
 
+// Pre-signing affirmations (#429): all three boxes gate Start.
+function acceptAssent() {
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: /I agree to the Terms of Service and Privacy Policy/,
+    })
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: /I consent to sign this document electronically/,
+    })
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: /I confirm that I am 18 years of age or older/,
+    })
+  );
+}
+
 async function renderSigning() {
   await renderIntro();
+  acceptAssent();
   fireEvent.click(screen.getByText("Start signing"));
   await screen.findByText("1. Your fields on this document");
 }
@@ -156,7 +176,8 @@ describe("SignPage phone QR (#94)", () => {
 
   it("sign step offers the same QR", async () => {
     await renderIntro();
-    fireEvent.click(screen.getByText("Start signing"));
+    acceptAssent();
+  fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("1. Your fields on this document");
     fireEvent.click(screen.getByText("Continue on your phone"));
     expect(screen.getByText("https://example.com/s/tok-1")).toBeTruthy();
@@ -200,7 +221,8 @@ describe("SignPage phone QR default-open on desktop (#117)", () => {
   it("sign step opens the QR by default on a desktop viewport", async () => {
     setViewport(1024);
     await renderIntro();
-    fireEvent.click(screen.getByText("Start signing"));
+    acceptAssent();
+  fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("1. Your fields on this document");
     expect(screen.getByText("Hide QR code")).toBeTruthy();
     expect(screen.getByText("https://example.com/s/tok-1")).toBeTruthy();
@@ -465,7 +487,8 @@ describe("SignPage field modals (#84)", () => {
     vi.mocked(getSession).mockResolvedValue(sessionWithRequiredDate as never);
     render(<SignPage />);
     await screen.findByText("Contract");
-    fireEvent.click(screen.getByText("Start signing"));
+    acceptAssent();
+  fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("1. Your fields on this document");
 
     const continueBtn = screen.getByText(
@@ -600,7 +623,13 @@ describe("SignPage field modals (#84)", () => {
 
     const payload = vi.mocked(submitSignature).mock.calls[0][1] as {
       fieldValues: { field_id: string; value: string | boolean }[];
+      termsPrivacyAssent: boolean;
+      electronicSigningConsent: boolean;
+      age18Confirmation: boolean;
     };
+    expect(payload.termsPrivacyAssent).toBe(true);
+    expect(payload.electronicSigningConsent).toBe(true);
+    expect(payload.age18Confirmation).toBe(true);
     const sentIds = payload.fieldValues.map((f) => f.field_id);
     expect(sentIds).toContain("f-sig");
     expect(sentIds).toContain("f-text");
@@ -793,7 +822,8 @@ describe("SignPage earlier signers' completed fields (#105)", () => {
     vi.mocked(getSession).mockResolvedValue(BOB_SESSION as never);
     render(<SignPage />);
     await screen.findByText("Contract");
-    fireEvent.click(screen.getByText("Start signing"));
+    acceptAssent();
+  fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("1. Your fields on this document");
   }
 
@@ -867,7 +897,8 @@ describe("SignPage signed-date fields (#106)", () => {
     } as never);
     render(<SignPage />);
     await screen.findByText("Contract");
-    fireEvent.click(screen.getByText("Start signing"));
+    acceptAssent();
+  fireEvent.click(screen.getByText("Start signing"));
   }
 
   it("a signed-date box is read-only, shows today's date, and opens no modal", async () => {
@@ -1194,5 +1225,52 @@ describe("SignPage signing deadline", () => {
     render(<SignPage />);
     await screen.findByText("Contract");
     expect(screen.queryByText(/Please sign by/)).toBeNull();
+  });
+});
+
+describe("SignPage pre-signing assent (#429)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("shows the notice with Terms and Privacy links and gates Start on all three boxes", async () => {
+    await renderIntro();
+    expect(screen.getByText("Before you sign")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Terms of Service" }).getAttribute("href")
+    ).toBe("/terms");
+    expect(
+      screen.getByRole("link", { name: "Privacy Policy" }).getAttribute("href")
+    ).toBe("/privacy");
+    const start = screen.getByRole("button", {
+      name: "Start signing",
+    }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    // Two of three is not enough.
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I agree to the Terms of Service and Privacy Policy/,
+      })
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I consent to sign this document electronically/,
+      })
+    );
+    expect(start.disabled).toBe(true);
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I confirm that I am 18 years of age or older/,
+      })
+    );
+    expect(start.disabled).toBe(false);
+    // Unchecking any box closes the gate again.
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /I confirm that I am 18 years of age or older/,
+      })
+    );
+    expect(start.disabled).toBe(true);
   });
 });

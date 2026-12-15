@@ -22,7 +22,7 @@ from apps.signing.tests import upload_draft, verify_sender
 def _send(client, doc_id, token=None):
     headers = {"HTTP_X_DRAFT_TOKEN": token} if token else {}
     return client.post(
-        f"/api/documents/{doc_id}/send/", {}, format="json", **headers
+        f"/api/documents/{doc_id}/send/", {"sender_age_representation": True}, format="json", **headers
     )
 
 
@@ -153,7 +153,7 @@ def test_verified_account_sends_without_code():
     draft = upload_draft(client, email="owner@example.com").json()
     mail.outbox.clear()
     response = client.post(
-        f"/api/documents/{draft['id']}/send/", {}, format="json"
+        f"/api/documents/{draft['id']}/send/", {"sender_age_representation": True}, format="json"
     )
     assert response.status_code == 201
     # Only the signer invite went out, no confirmation code.
@@ -174,7 +174,7 @@ def test_unverified_account_cannot_bypass():
     client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
     draft = upload_draft(client, email="owner@example.com").json()
     response = client.post(
-        f"/api/documents/{draft['id']}/send/", {}, format="json"
+        f"/api/documents/{draft['id']}/send/", {"sender_age_representation": True}, format="json"
     )
     assert response.status_code == 403
     assert response.json()["code"] == "sender_verification_required"

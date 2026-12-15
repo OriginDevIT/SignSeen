@@ -21,13 +21,19 @@ This script covers those by hand.
 5. On desktop, open `http://localhost:3000/send`. Step 1: fill in title,
    your email, and upload a PDF - this creates a draft (no email is sent
    yet). Step 2 (optional): place signature/date/text fields on the
-   document. Step 3: review and click **Send document**.
+   document. Step 3: review, check the representation that each
+   signer is 18 or older, and click **Send document** (Send stays
+   disabled until the box is checked).
    - ✅ The confirmation shows a QR code and **Copy link** for the
      signing link.
 6. On your phone (see §F for LAN setup), scan the QR code.
    - ✅ Intro page shows the document title.
    - ✅ **View document** opens the PDF.
-7. Tap **Start signing**. Draw your signature with a finger.
+   - ✅ The **Before you sign** notice links to the Terms and
+     Privacy pages, and **Start signing** stays disabled until all
+     three boxes are checked (Terms/Privacy assent, electronic-
+     signing consent, 18 or older).
+7. Check the three boxes, then tap **Start signing**. Draw your signature with a finger.
    - ✅ Lines are smooth; **Clear** wipes the canvas.
    - ✅ **Looks good** is a no-op until you draw something.
    - ✅ **Rotate the phone mid-signature**: drawing stays 1:1 with your
@@ -48,8 +54,9 @@ This script covers those by hand.
     - ✅ Every page carries a light diagonal "Signed with SignSeen"
       watermark (free-tier mark).
 11. Audit trail: `GET http://localhost:8000/api/sessions/<token>/events/`
-    - ✅ `chain_valid: true`, four events:
-      `session.created` → `signature.submitted` → `document.sealed` →
+    - ✅ `chain_valid: true`; the chain includes
+      `session.created` (with `sender_age_representation: true`) →
+      `signer.consent` → `signature.submitted` → `document.sealed` →
       `sealed_file.recorded` (carries the sealed file's SHA-256).
     - ✅ `signature.submitted` payload includes `photo_assurance`
       (`assurance: "full"`, `reason: "timestamp_match"`) and

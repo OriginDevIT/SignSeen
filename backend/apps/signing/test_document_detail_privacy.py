@@ -1,12 +1,15 @@
-"""Document detail privacy tests (#318): the anonymous tracking
-payload carries no email addresses, file URLs, signer list, or
-source URL; the owner and draft-token holder keep the full payload;
-a signer session token gets the trimmed payload plus file links."""
+"""Document detail privacy tests (#433): tracking details are
+sender-only. Anonymous and other-account callers get a generic 403
+with no title, status, dates, or signer details; the owner and
+draft-token holder keep the full payload; a signer session token
+gets file links only. Signer sealed-copy emails carry no tracking
+link; the sender copy keeps it."""
 
 import json
 
 import pytest
 from django.core.files.base import ContentFile
+from django.core import mail
 from django.test import override_settings
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -14,6 +17,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import Account
 
 from .models import Document, SigningSession
+from .notifications import send_sealed_notifications, send_signer_copy
 
 PDF_BYTES = b"%PDF-1.4 fake-pdf-bytes"
 PRIVATE_KEYS = {
@@ -60,7 +64,7 @@ def _document(owner):
 
 
 @pytest.mark.django_db
-def test_anonymous_and_other_account_payloads_are_trimmed(tmp_path):
+def test_anonymous_and_other_account_get_no_tracking_details(tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         _, owner = _account("owner@example.com")
         other_client, _ = _account("other@example.com")
@@ -68,19 +72,22 @@ def test_anonymous_and_other_account_payloads_are_trimmed(tmp_path):
 
         for client in (APIClient(), other_client):
             response = client.get(f"/api/documents/{doc.id}/")
-            assert response.status_code == 200
+            assert response.status_code == 403
             body = response.json()
-            assert PRIVATE_KEYS.isdisjoint(body)
-            assert body["title"] == "Contract"
-            assert body["status"] == "signed"
-            assert body["sessions"] == [
-                {"order": 0, "status": "signed", "signed_at": None}
-            ]
+            assert set(body) == {"error"}
             text = json.dumps(body)
-            assert "sender@example.com" not in text
-            assert "signer@example.com" not in text
-            assert "private-source" not in text
-            assert "download_token" not in text
+            for leaked in (
+                "Contract",
+                "signed",
+                "sender@example.com",
+                "signer@example.com",
+                "private-source",
+                "download_token",
+                "created_at",
+                "signing_deadline",
+                "sessions",
+            ):
+                assert leaked not in text
 
 
 @pytest.mark.django_db
@@ -111,7 +118,7 @@ def test_owner_and_draft_holder_keep_full_payload(tmp_path):
 
 
 @pytest.mark.django_db
-def test_signer_token_gets_trimmed_payload_with_file_links(tmp_path):
+def test_signer_token_gets_file_links_only(tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         _, owner = _account("owner@example.com")
         doc, session = _document(owner)
@@ -124,18 +131,17 @@ def test_signer_token_gets_trimmed_payload_with_file_links(tmp_path):
             )
             .json()
         )
+        assert set(body) == {"id", "original_file", "signed_file"}
         assert body["signed_file"].startswith(
             f"/api/documents/{doc.id}/files/signed/?download_token="
         )
         assert body["original_file"] is not None
-        for key in PRIVATE_KEYS - {"original_file", "signed_file"}:
-            assert key not in body
-        assert "signer@example.com" not in json.dumps(body)
+        assert "Contract" not in json.dumps(body)
         assert APIClient().get(body["signed_file"]).status_code == 200
 
 
 @pytest.mark.django_db
-def test_wrong_draft_or_session_token_stays_trimmed(tmp_path):
+def test_wrong_draft_or_session_token_gets_no_tracking_details(tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         _, owner = _account("owner@example.com")
         doc, _ = _document(owner)
@@ -143,5 +149,31 @@ def test_wrong_draft_or_session_token_stays_trimmed(tmp_path):
             {"HTTP_X_DRAFT_TOKEN": "wrong-token"},
             {"HTTP_X_SESSION_TOKEN": "wrong-token"},
         ):
-            body = APIClient().get(f"/api/documents/{doc.id}/", **headers).json()
-            assert PRIVATE_KEYS.isdisjoint(body)
+            response = APIClient().get(f"/api/documents/{doc.id}/", **headers)
+            assert response.status_code == 403
+            assert set(response.json()) == {"error"}
+
+
+@pytest.mark.django_db
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"
+)
+def test_sealed_copy_tracking_link_goes_to_sender_only(tmp_path):
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        _, owner = _account("owner@example.com")
+        doc, session = _document(owner)
+
+        send_sealed_notifications(doc, session, "seal-hash")
+        by_recipient = {m.to[0]: m for m in mail.outbox}
+        assert set(by_recipient) == {
+            "sender@example.com",
+            "signer@example.com",
+        }
+        assert f"/d/{doc.id}" in by_recipient["sender@example.com"].body
+        assert "/d/" not in by_recipient["signer@example.com"].body
+        assert by_recipient["signer@example.com"].attachments
+
+        mail.outbox.clear()
+        send_signer_copy(doc, session, "seal-hash")
+        assert [m.to for m in mail.outbox] == [["signer@example.com"]]
+        assert "/d/" not in mail.outbox[0].body

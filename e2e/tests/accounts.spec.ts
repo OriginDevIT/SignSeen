@@ -8,8 +8,7 @@ import {
   apiContext,
   waitForMail,
   mailBody,
-  recordGalleryDoc,
-} from "./helpers";
+  recordGalleryDoc, acceptSignerAssent } from "./helpers";
 
 // Manual test script §E: accounts, dashboard, and email, against the
 // real stack. Mailpit assertions only run on the compose test stack
@@ -180,6 +179,7 @@ test("tracking page + done-screen offer: sealed doc downloads, offer prefills si
   const signer = await signerContext.newPage();
   try {
     await signer.goto(signingUrl);
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     await drawSignature(signer);
     await signer.getByRole("button", { name: /Looks good/ }).click();

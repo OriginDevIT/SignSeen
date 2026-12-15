@@ -40,18 +40,19 @@ test("docx intake: converts, renders as PDF, seals", async ({
   const token = signingUrl.split("/s/")[1].split(/[?#]/)[0];
   const sessionRes = await api.get(`/api/sessions/${token}/`);
   const session = await sessionRes.json();
+  // Bare document access carries no tracking details (#433).
   const docRes = await api.get(`/api/documents/${session.document}/`);
-  const doc = await docRes.json();
+  expect(docRes.status()).toBe(403);
   const fileRes = await api.get(`/api/sessions/${token}/document/`);
   expect(fileRes.ok()).toBeTruthy();
   expect(fileRes.headers()["content-type"]).toContain("application/pdf");
   const bytes = await fileRes.body();
   expect(bytes.length).toBeGreaterThan(1024);
-  expect(doc.status).toBe("pending");
+  expect(session.document_status).toBe("pending");
 
   await sealCeremony(browser, signingUrl);
-  const sealed = await api.get(`/api/documents/${session.document}/`);
-  expect((await sealed.json()).status).toBe("signed");
+  const sealedRes = await api.get(`/api/sessions/${token}/`);
+  expect((await sealedRes.json()).document_status).toBe("signed");
 });
 
 test("web page intake: renders the page to PDF, seals", async ({

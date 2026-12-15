@@ -14,9 +14,8 @@ export class ApiError extends Error {
 }
 
 export interface SessionSummary {
-  /** Absent from the anonymous tracking payload (#318), which
-   * carries per-signer progress only - no ids, names, or email
-   * addresses. Present for the owner / draft-token holder. */
+  /** Present only in the sender tracking payload (#433): the
+   * account owner or the draft-token holder. */
   id?: string;
   signer_name?: string;
   signer_email?: string;
@@ -50,8 +49,8 @@ export interface DocumentInfo {
   id: string;
   title: string;
   status: string;
-  /** Absent from the anonymous tracking payload (#318); present
-   * for the owner, the draft-token holder, and dashboard lists. */
+  /** Present for the owner, the draft-token holder, and dashboard
+   * lists; tracking details are sender-only (#433). */
   sender_email?: string;
   /** Sender identity proven for this draft by confirmation code
    * (#370). A verified account sending as itself needs no code. */
@@ -383,12 +382,18 @@ export function uploadDocument(
 export function createSession(
   docId: string,
   signerName = "",
-  signerEmail = ""
+  signerEmail = "",
+  senderAgeRepresentation?: boolean
 ): Promise<SessionInfo> {
   return req<SessionInfo>(`/api/documents/${docId}/sessions/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ signer_name: signerName, signer_email: signerEmail }),
+    body: JSON.stringify({
+      signer_name: signerName,
+      signer_email: signerEmail,
+      // Sender representation (#429): the added signer is 18+.
+      sender_age_representation: senderAgeRepresentation === true,
+    }),
   });
 }
 
@@ -427,11 +432,20 @@ export function createDocumentFromUrl(
  * 1-pending-document limit is enforced here, at send time. */
 export function sendDocument(
   docId: string,
-  draftToken?: string | null
+  draftToken?: string | null,
+  senderAgeRepresentation?: boolean
 ): Promise<{ document: DocumentInfo; sessions: SessionInfo[] }> {
   return req<{ document: DocumentInfo; sessions: SessionInfo[] }>(
     `/api/documents/${docId}/send/`,
-    { method: "POST", body: "{}" },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        // Sender representation (#429): each signer is 18 or older.
+        // The server rejects the send without it.
+        sender_age_representation: senderAgeRepresentation === true,
+      }),
+    },
     { draftToken: draftToken ?? undefined }
   );
 }
@@ -553,6 +567,11 @@ export function submitSignature(
     signature: string;
     photo?: string;
     photoConsent?: boolean;
+    /** Pre-signing affirmations (#429), each required by the server:
+     * Terms/Privacy assent, electronic-signing consent, 18+. */
+    termsPrivacyAssent?: boolean;
+    electronicSigningConsent?: boolean;
+    age18Confirmation?: boolean;
     deviceInfo: DeviceInfo;
     signerEmail?: string;
     fieldValues?: FieldValue[];
@@ -567,6 +586,10 @@ export function submitSignature(
         signature: payload.signature,
         photo: payload.photo,
         photo_consent: payload.photoConsent === true,
+        terms_privacy_assent: payload.termsPrivacyAssent === true,
+        electronic_signing_consent:
+          payload.electronicSigningConsent === true,
+        age_18_confirmation: payload.age18Confirmation === true,
         device_info: payload.deviceInfo,
         signer_email: payload.signerEmail || "",
         field_values: payload.fieldValues ?? [],
@@ -1088,11 +1111,11 @@ export function myDashboard(): Promise<DashboardData> {
 }
 
 /** Tracking page data for a document (status + signed download).
- * The payload is trimmed by caller (#318): the full payload goes
- * to the owner or the draft-token holder; a signer session token
- * gets the tracking fields plus file links; everyone else gets
- * tracking fields only, with no email addresses or file URLs. A
- * draft token also keeps file-download access after send (#308). */
+ * Tracking details are sender-only (#433): the full payload goes
+ * to the owner or the draft-token holder. A signer session token
+ * (or a verified account that signed) gets file links only, with
+ * no tracking details; everyone else gets a generic 403. A draft
+ * token also keeps file-download access after send (#308). */
 export function getDocument(
   docId: string,
   draftToken?: string | null,

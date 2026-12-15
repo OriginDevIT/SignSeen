@@ -39,7 +39,10 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   expect(doc.signed_file).toBeTruthy();
   const signedRes = await api.get(doc.signed_file);
   expect(signedRes.ok()).toBeTruthy();
@@ -58,7 +61,7 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   await page.getByRole("button", { name: "Verify this document" }).click();
   await expect(
     page.getByText(
-      "Valid - this is a genuine document sealed by SignSeen.",
+      "Valid - this file matches the sealed record.",
     ),
   ).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
@@ -74,7 +77,7 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   await page.getByRole("button", { name: "Verify this document" }).click();
   await expect(
     page.getByText(
-      "Invalid - this file could not be verified as a document sealed by SignSeen.",
+      "Invalid - this file does not match a sealed record.",
     ),
   ).toBeVisible();
   await expect(

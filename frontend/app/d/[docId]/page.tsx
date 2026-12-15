@@ -105,11 +105,18 @@ export default function TrackDocumentPage({
   }
 
   if (error) {
+    // Generic unavailable state (#433): a bare tracking link shows
+    // no title, status, dates, or signer details, and the raw API
+    // error is not rendered.
     return (
       <main style={page}>
         <HomeHeader />
-        <h1>Document not found</h1>
-        <p style={{ opacity: 0.6 }}>{error}</p>
+        <h1>Document unavailable</h1>
+        <p style={{ opacity: 0.6 }}>
+          Tracking details are available to the sender only. Sign in
+          as the sender, or open this page in the browser used to
+          send the document.
+        </p>
       </main>
     );
   }

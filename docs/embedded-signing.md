@@ -5,7 +5,9 @@ its own page, without redirecting the signer away - an iframe
 pointing at the signer's own signing link, rendered chromeless.
 The ceremony inside the frame is the same ceremony as the full
 signing page: field completion, signature, witness photo where the
-sender required it, photo consent, audit trail, and sealed output.
+sender required it, the pre-signing Terms/Privacy assent,
+electronic-signing consent and 18+ confirmation, separate photo
+consent, audit trail, and sealed output.
 Nothing is rebuilt for the embed; the frame only drops the
 surrounding site chrome (header, continue-on-your-phone QR, account
 upsell) and reports progress to the host page.

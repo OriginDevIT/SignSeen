@@ -20,6 +20,7 @@ function renderStep(props: Partial<PhotoStepProps> = {}) {
       onCloseCamera={vi.fn()}
       signingUrl={SIGNING_URL}
       fieldsComplete={true}
+      assentComplete={true}
       onSubmit={vi.fn()}
       submitStyle={{}}
       {...props}
@@ -62,14 +63,19 @@ describe("PhotoStep", () => {
     expect(
       screen.getByText(/A witness photo is required before you can submit/)
     ).toBeTruthy();
+    // Declining the required photo declines this signing path (#429).
+    expect(
+      screen.getByText(/Declining the photo means declining this signing path/)
+    ).toBeTruthy();
   });
 
   it("names the sender who required the photo", () => {
     renderStep({ photoRequired: true, requiredBy: "boss@example.com" });
     expect(
-      screen.getByText(
-        "boss@example.com requires a witness photo to complete this signing."
-      )
+      screen.getByText(/boss@example.com requires a witness photo/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Declining the photo means declining this signing path/)
     ).toBeTruthy();
   });
 
@@ -135,6 +141,8 @@ describe("PhotoStep", () => {
         onCloseCamera={vi.fn()}
         signingUrl={SIGNING_URL}
         fieldsComplete={true}
+        assentComplete={true}
+      assentComplete={true}
         onSubmit={vi.fn()}
         submitStyle={{}}
       />
@@ -176,6 +184,8 @@ describe("PhotoStep", () => {
         onCloseCamera={vi.fn()}
         signingUrl={SIGNING_URL}
         fieldsComplete={true}
+        assentComplete={true}
+      assentComplete={true}
         onSubmit={vi.fn()}
         submitStyle={{}}
       />
@@ -184,6 +194,17 @@ describe("PhotoStep", () => {
     expect(onRemovePhoto).toHaveBeenCalledTimes(1);
     // Retake stays available alongside Remove.
     expect(screen.getByRole("button", { name: "Retake" })).toBeTruthy();
+  });
+
+  it("blocks submit until the pre-signing assent is complete (#429)", () => {
+    renderStep({ assentComplete: false });
+    const submit = screen.getByRole("button", {
+      name: "Skip photo & submit",
+    }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(
+      screen.getByText(/pre-signing assent, electronic-signing consent/)
+    ).toBeTruthy();
   });
 
   it("opens the in-app camera when Take photo is tapped", async () => {

@@ -47,9 +47,23 @@ export default function SupportPage() {
         </li>
         <li>
           <strong>Payment failed?</strong> Premium features pause
-          automatically, but your documents are kept. Update your payment
+          automatically, but your documents are kept: the account is
+          suspended for 180 days, then expires, and stored documents
+          are removed 180 days after expiry. Update your payment
           method from the account page&apos;s “Manage billing” button to
-          restore premium.
+          restore premium before then.
+        </li>
+        <li>
+          <strong>Witness photo deletion?</strong> A witness photo is
+          kept as part of its document&apos;s signing record and is
+          deleted when that record is deleted. The sender can delete
+          the document from their dashboard; a signer without an
+          account can ask the sender, or contact
+          support@getsignseen.com with enough detail to locate the
+          signing record. The photo is also stamped into the signed
+          PDF, so copies already delivered to the sender, the signer,
+          or anyone they shared it with cannot be recalled or erased
+          by deleting the record here.
         </li>
         <li>
           <strong>Self-hosting?</strong> The hosted support channels

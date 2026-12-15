@@ -1,6 +1,6 @@
 import { test, expect, devices, request } from "@playwright/test";
 import { samplePdf, samplePhoto, runId, shot, drawSignature } from "./fixtures";
-import { confirmSenderEmail, recordGalleryDoc, signingLinkFromMail } from "./helpers";
+import { confirmSenderEmail, recordGalleryDoc, signingLinkFromMail, acceptSignerAssent } from "./helpers";
 
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 const MAILPIT_URL = process.env.E2E_MAILPIT_URL; // optional, compose test stack only
@@ -69,7 +69,8 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   expect(docFileRes.ok()).toBeTruthy();
   expect(docFileRes.headers()["content-type"]).toContain("application/pdf");
 
-  await signer.getByRole("button", { name: "Start signing" }).click();
+  await acceptSignerAssent(signer);
+    await signer.getByRole("button", { name: "Start signing" }).click();
   await expect(signer.locator("canvas")).toBeVisible();
   await expect(signer.getByText("Sign to seal the document")).toBeVisible();
   await drawSignature(signer);
@@ -103,6 +104,7 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
     "sender.email_verified",
     "session.created",
     "signing.viewed",
+    "signer.consent",
     "signature.submitted",
     "document.sealed",
     "sealed_file.recorded",
@@ -117,7 +119,10 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   expect(doc.signed_file).toBeTruthy();
   // The canonical free-tier sealed document joins the review gallery
   // (step 3): signature placement, photo orientation, certificate

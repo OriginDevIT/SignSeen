@@ -31,6 +31,12 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 SIG_DATA_URL = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode()
+# Pre-signing affirmations (#429) every sign submit must carry.
+SIGNER_AFFIRMATIONS = {
+    "terms_privacy_assent": True,
+    "electronic_signing_consent": True,
+    "age_18_confirmation": True,
+}
 
 
 def make_pdf_bytes(text="Test document") -> bytes:
@@ -101,7 +107,7 @@ def upload_document(client, title="Contract", email="sender@example.com", signer
     # senders have no account to match against).
     return client.post(
         f"/api/documents/{doc_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
@@ -204,7 +210,7 @@ def test_create_session_returns_token_and_signing_url():
     doc_id = sent["document"]["id"]
     response = client.post(
         f"/api/documents/{doc_id}/sessions/",
-        {"signer_name": "Sender", "signer_email": "sender@example.com"},
+        {"signer_name": "Sender", "signer_email": "sender@example.com", "sender_age_representation": True},
         format="json",
     )
     assert response.status_code == 201
@@ -303,6 +309,7 @@ def test_full_ceremony_signs_seals_and_verifies():
         f"/api/sessions/{token}/sign/",
         {
             "signature": SIG_DATA_URL,
+            **SIGNER_AFFIRMATIONS,
             "photo": SIG_DATA_URL,
             "photo_consent": True,
             "device_info": {"ua": "test", "platform": "test"},
@@ -327,6 +334,7 @@ def test_full_ceremony_signs_seals_and_verifies():
     assert types == [
         "sender.email_verified",
         "session.created",
+        "signer.consent",
         "signature.submitted",
         "document.sealed",
         "sealed_file.recorded",
@@ -341,19 +349,25 @@ def test_signed_session_reports_signed_at_on_document():
     doc_id = sent["document"]["id"]
     token = _session_token(sent["sessions"][0]["id"])
 
-    # Pending: no signed time yet.
-    detail = client.get(f"/api/documents/{doc_id}/").json()
+    # Pending: no signed time yet. Tracking is sender-only (#433),
+    # so the anonymous sender presents the draft token.
+    draft_token = Document.objects.get(pk=doc_id).draft_token
+    detail = client.get(
+        f"/api/documents/{doc_id}/", HTTP_X_DRAFT_TOKEN=draft_token
+    ).json()
     assert detail["sessions"][0]["status"] == "pending"
     assert detail["sessions"][0]["signed_at"] is None
 
     response = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert response.status_code == 200
 
-    detail = client.get(f"/api/documents/{doc_id}/").json()
+    detail = client.get(
+        f"/api/documents/{doc_id}/", HTTP_X_DRAFT_TOKEN=draft_token
+    ).json()
     session = detail["sessions"][0]
     assert session["status"] == "signed"
     assert session["signed_at"] is not None
@@ -375,7 +389,7 @@ def _seal_document(client, signer_name=None, signer_email="jane@example.com"):
     token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert response.status_code == 200
@@ -472,7 +486,7 @@ def test_double_sign_is_rejected():
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
     token = _session_token(sent["sessions"][0]["id"])
-    payload = {"signature": SIG_DATA_URL}
+    payload = {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS}
     assert client.post(f"/api/sessions/{token}/sign/", payload, format="json").status_code == 200
     second = client.post(f"/api/sessions/{token}/sign/", payload, format="json")
     assert second.status_code == 410
@@ -489,7 +503,7 @@ def test_expired_session_cannot_sign():
     session.save()
 
     response = client.post(
-        f"/api/sessions/{token}/sign/", {"signature": SIG_DATA_URL}, format="json"
+        f"/api/sessions/{token}/sign/", {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS}, format="json"
     )
     assert response.status_code == 410
 
@@ -501,7 +515,7 @@ def test_tampered_chain_is_detected():
     doc_id = sent["document"]["id"]
     token = _session_token(sent["sessions"][0]["id"])
     client.post(
-        f"/api/sessions/{token}/sign/", {"signature": SIG_DATA_URL}, format="json"
+        f"/api/sessions/{token}/sign/", {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS}, format="json"
     )
     session = SigningSession.objects.get(token=token)
     assert verify_chain(session) is True
@@ -538,7 +552,7 @@ def test_sign_captures_signer_email():
     token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "signer_email": "jane@example.com"},
+        {"signature": SIG_DATA_URL, "signer_email": "jane@example.com", **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert response.status_code == 200
@@ -772,6 +786,7 @@ def _sign_with_photo(client, photo_bytes, consent=True, device_info=None):
     token = _session_token(sent["sessions"][0]["id"])
     payload = {
         "signature": SIG_DATA_URL,
+        **SIGNER_AFFIRMATIONS,
         "photo": "data:image/jpeg;base64,"
         + base64.b64encode(photo_bytes).decode(),
         "device_info": device_info or {},
@@ -854,7 +869,7 @@ def _upload_with_flag(client, photo_required, email="sender@example.com"):
 def _photo_required_doc(client, email="sender@example.com"):
     """Premium document with the flag on + its first session."""
     doc_id = _upload_with_photo_flag(client, email)
-    sent = client.post(f"/api/documents/{doc_id}/send/", {}, format="json")
+    sent = client.post(f"/api/documents/{doc_id}/send/", {"sender_age_representation": True}, format="json")
     assert sent.status_code == 201, sent.json()
     return doc_id, _session_token(sent.json()["sessions"][0]["id"])
 
@@ -867,7 +882,7 @@ def _upload_with_photo_flag(client, email):
 
 
 def _submit(token, client=None, with_photo=False):
-    payload = {"signature": SIG_DATA_URL, "device_info": {}}
+    payload = {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS}
     if with_photo:
         payload["photo"] = "data:image/jpeg;base64," + base64.b64encode(
             _exif_jpeg()
@@ -1016,7 +1031,7 @@ def test_sealed_pdf_carries_free_tier_watermark():
     token = _session_token(sent["sessions"][0]["id"])
     response = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert response.status_code == 200
@@ -1043,7 +1058,7 @@ def test_e2e_sealed_page_renders_only_with_fixtures_enabled():
         assert client.get(url).status_code == 404
     response = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert response.status_code == 200
@@ -1138,7 +1153,7 @@ def test_free_tier_allows_only_one_pending_document():
     assert (
         client.post(
             f"/api/documents/{first.json()['id']}/send/",
-            {},
+            {"sender_age_representation": True},
             format="json",
             HTTP_X_DRAFT_TOKEN=first.json()["draft_token"],
         ).status_code
@@ -1146,7 +1161,7 @@ def test_free_tier_allows_only_one_pending_document():
     )
     send2 = client.post(
         f"/api/documents/{second.json()['id']}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=second.json()["draft_token"],
     )
@@ -1162,7 +1177,7 @@ def test_signed_document_frees_the_pending_slot():
     token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     assert upload_document(client, title="Next").status_code == 201
@@ -1183,7 +1198,7 @@ def test_account_documents_get_owner_and_share_the_limit():
     assert second.status_code == 201
     send2 = anon.post(
         f"/api/documents/{second.json()['id']}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=second.json()["draft_token"],
     )
@@ -1215,15 +1230,15 @@ def test_second_signing_session_is_rejected():
     sent = upload_document(client).json()
     doc_id = sent["document"]["id"]
     other = client.post(
-        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Two", "signer_email": "two@example.com"}, format="json"
+        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Two", "signer_email": "two@example.com", "sender_age_representation": True}, format="json"
     )
     assert other.status_code == 409
     sender = client.post(
-        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Sender", "signer_email": "sender@example.com"}, format="json"
+        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Sender", "signer_email": "sender@example.com", "sender_age_representation": True}, format="json"
     )
     assert sender.status_code == 201
     third = client.post(
-        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Three", "signer_email": "three@example.com"}, format="json"
+        f"/api/documents/{doc_id}/sessions/", {"signer_name": "Three", "signer_email": "three@example.com", "sender_age_representation": True}, format="json"
     )
     assert third.status_code == 409
 
@@ -1245,7 +1260,7 @@ def _sign_and_get_pdf_text(client, doc_id):
     token = SigningSession.objects.get(document_id=doc_id).token
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     doc = Document.objects.get(pk=doc_id)
@@ -1267,7 +1282,7 @@ def test_free_document_is_watermarked_premium_is_not():
     token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     doc = Document.objects.get(pk=pro_doc_id)
@@ -1289,6 +1304,7 @@ def test_sealed_email_goes_to_sender_and_signer():
         f"/api/sessions/{token}/sign/",
         {
             "signature": SIG_DATA_URL,
+            **SIGNER_AFFIRMATIONS,
             "device_info": {},
             "signer_email": "signer@example.com",
         },
@@ -1315,7 +1331,7 @@ def test_pending_limit_is_keyed_on_email_across_account_and_anonymous():
     authed = _auth_client(account)
     second = upload_draft(authed, email="same@example.com")
     assert second.status_code == 201
-    send2 = authed.post(f"/api/documents/{second.json()['id']}/send/", {}, format="json")
+    send2 = authed.post(f"/api/documents/{second.json()['id']}/send/", {"sender_age_representation": True}, format="json")
     assert send2.status_code == 409
     # And the reverse: an account's pending doc blocks anonymous use of it.
     account2 = _make_account(email="other@example.com")
@@ -1325,7 +1341,7 @@ def test_pending_limit_is_keyed_on_email_across_account_and_anonymous():
     assert anon_second.status_code == 201
     send3 = anon.post(
         f"/api/documents/{anon_second.json()['id']}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=anon_second.json()["draft_token"],
     )
@@ -1373,6 +1389,7 @@ def test_signer_archive_shows_documents_they_signed():
         f"/api/sessions/{token}/sign/",
         {
             "signature": SIG_DATA_URL,
+            **SIGNER_AFFIRMATIONS,
             "device_info": {},
             "signer_email": "sig@example.com",
         },
@@ -1440,7 +1457,7 @@ def test_signer_endpoints_ignore_stale_sender_token():
 
     signed = stale.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert signed.status_code == 200
@@ -1448,12 +1465,12 @@ def test_signer_endpoints_ignore_stale_sender_token():
 
 
 @pytest.mark.django_db
-def test_public_document_view_ignores_stale_sender_token():
+def test_document_view_rejects_stale_sender_token():
     anon = APIClient()
     doc_id = upload_document(anon).json()["document"]["id"]
     response = _stale_client().get(f"/api/documents/{doc_id}/")
-    assert response.status_code == 200
-    assert response.json()["id"] == doc_id
+    assert response.status_code == 403
+    assert set(response.json()) == {"error"}
 
 
 @pytest.mark.django_db
@@ -1480,7 +1497,7 @@ def _sign_document(client, email="sender@example.com"):
     token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     return doc_id, token
@@ -1651,7 +1668,7 @@ def test_sealed_email_opens_with_brand_name():
     token = _session_token(sent["sessions"][0]["id"])
     assert client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     sealed = [m for m in mail.outbox if m.subject.startswith("Signed:")]
@@ -1830,7 +1847,7 @@ def test_dashboard_signing_url_is_null_without_usable_session():
     token3 = str(SigningSession.objects.get(pk=session3["id"]).token)
     assert APIClient().post(
         f"/api/sessions/{token3}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     ).status_code == 200
     (doc3,) = client3.get("/api/documents/mine/").json()["documents"]
@@ -1849,21 +1866,24 @@ def test_document_view_hides_counterparty_signing_url():
     assert owner_body["signing_url"] is None
     assert token not in json.dumps(owner_body)
 
-    # Anonymous: no signing URL field, and the token leaks nowhere.
+    # Anonymous: no tracking details at all (#433), and the token
+    # leaks nowhere.
     anon_response = APIClient().get(f"/api/documents/{doc_id}/")
-    assert anon_response.status_code == 200
-    assert "signing_url" not in anon_response.json()
+    assert anon_response.status_code == 403
+    assert set(anon_response.json()) == {"error"}
     assert token not in anon_response.content.decode()
 
-    # Stale-token requester degrades to anonymous (OptionalToken auth).
+    # Stale-token requester degrades to anonymous (OptionalToken
+    # auth) and is refused the same way.
     stale_response = _stale_client().get(f"/api/documents/{doc_id}/")
-    assert stale_response.status_code == 200
-    assert "signing_url" not in stale_response.json()
+    assert stale_response.status_code == 403
+    assert set(stale_response.json()) == {"error"}
 
     # A different authenticated account is not the owner.
     other = _auth_client(_make_account(email="other@example.com"))
-    other_body = other.get(f"/api/documents/{doc_id}/").json()
-    assert "signing_url" not in other_body
+    other_response = other.get(f"/api/documents/{doc_id}/")
+    assert other_response.status_code == 403
+    assert set(other_response.json()) == {"error"}
 
 
 @pytest.mark.django_db
@@ -1980,7 +2000,7 @@ def _premium_multi_doc(names=("Signer One", "Signer Two", "Signer Three")):
 def _sign(token, client=None):
     return (client or APIClient()).post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
 
@@ -2007,7 +2027,7 @@ def test_free_account_document_still_rejects_second_session():
     client = _auth_client(account)
     doc_id = upload_document(client, email=account.email).json()["document"]["id"]
     assert client.post(
-        f"/api/documents/{doc_id}/sessions/", {"signer_name": "One", "signer_email": "one@example.com"}, format="json"
+        f"/api/documents/{doc_id}/sessions/", {"signer_name": "One", "signer_email": "one@example.com", "sender_age_representation": True}, format="json"
     ).status_code == 409
 
 
@@ -2033,8 +2053,11 @@ def test_three_signer_document_seals_once_in_order():
     doc = Document.objects.get(pk=doc_id)
     assert doc.status == Document.Status.PENDING
     assert not doc.signed_file
-    # Anonymous detail is trimmed (#318): no file fields at all.
-    assert "signed_file" not in anon.get(f"/api/documents/{doc_id}/").json()
+    # Anonymous detail is refused (#433): no tracking details and
+    # no file fields.
+    anon_detail = anon.get(f"/api/documents/{doc_id}/")
+    assert anon_detail.status_code == 403
+    assert set(anon_detail.json()) == {"error"}
     # The per-session document endpoint still serves the ORIGINAL pdf -
     # nothing partially signed is downloadable as final.
     served = anon.get(f"/api/sessions/{tokens[0]}/document/")
@@ -2098,15 +2121,12 @@ def test_three_signer_document_seals_once_in_order():
     for session in SigningSession.objects.filter(document_id=doc_id):
         assert verify_chain(session) is True
 
-    # Anonymous document payload carries per-signer progress only:
-    # order and status, no names or email addresses (#318).
-    detail = anon.get(f"/api/documents/{doc_id}/").json()
-    assert [(s["status"], s["order"]) for s in detail["sessions"]] == [
-        ("signed", 0),
-        ("signed", 1),
-        ("signed", 2),
-    ]
-    assert all("signer_name" not in s for s in detail["sessions"])
+    # Anonymous document access carries nothing (#433): no title,
+    # status, dates, signer progress, names, or email addresses.
+    detail_response = anon.get(f"/api/documents/{doc_id}/")
+    assert detail_response.status_code == 403
+    assert set(detail_response.json()) == {"error"}
+    assert "signer.one@example.com" not in detail_response.content.decode()
 
 
 # ---------------------------------------------------------------------------
@@ -2149,7 +2169,7 @@ def upload_mode_document(client, email, mode=None, pages=2, signers=None):
     verify_sender(client, doc_id, draft.json().get("draft_token"))
     return client.post(
         f"/api/documents/{doc_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
@@ -2158,7 +2178,7 @@ def upload_mode_document(client, email, mode=None, pages=2, signers=None):
 def _make_session(client, doc_id, name, email):
     resp = client.post(
         f"/api/documents/{doc_id}/sessions/",
-        {"signer_name": name, "signer_email": email},
+        {"signer_name": name, "signer_email": email, "sender_age_representation": True},
         format="json",
     )
     assert resp.status_code == 201, resp.content
@@ -2203,6 +2223,7 @@ def _sign_with_fields(token, field_values):
         f"/api/sessions/{token}/sign/",
         {
             "signature": SIG_DATA_URL,
+            **SIGNER_AFFIRMATIONS,
             "device_info": {},
             "field_values": field_values,
         },
@@ -3196,7 +3217,7 @@ def _seal_two_signer_document(client):
     for session in sent["sessions"]:
         response = client.post(
             f"/api/sessions/{_session_token(session['id'])}/sign/",
-            {"signature": SIG_DATA_URL, "device_info": {}},
+            {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
             format="json",
         )
         assert response.status_code == 200
@@ -3395,7 +3416,7 @@ def test_verify_hash_double_sealed_pdf_agrees_with_upload():
     verify_sender(client, doc2_id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc2_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
@@ -3539,7 +3560,7 @@ def test_verify_resealed_pdf_is_valid():
     verify_sender(client, doc_b.id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc_b.id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
@@ -3547,7 +3568,7 @@ def test_verify_resealed_pdf_is_valid():
     token_b = _session_token(sent.json()["sessions"][0]["id"])
     signed = client.post(
         f"/api/sessions/{token_b}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert signed.status_code == 200
@@ -3663,7 +3684,7 @@ def test_verify_huge_pdf_is_fast():
     verify_sender(client, doc_id, draft.json()["draft_token"])
     sent = client.post(
         f"/api/documents/{doc_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
     )
@@ -3671,7 +3692,7 @@ def test_verify_huge_pdf_is_fast():
     token = _session_token(sent.json()["sessions"][0]["id"])
     signed = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert signed.status_code == 200
@@ -3820,3 +3841,130 @@ def test_certificate_shows_each_signer_email():
     text = _certificate_text(doc_id)
     assert "Signer: Signer One\nEmail: signer.one@example.com" in text
     assert "Signer: Signer Two\nEmail: signer.two@example.com" in text
+
+
+# ---------------------------------------------------------------------------
+# Signer assent, electronic-signing consent, 18+ (#429)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "missing",
+    ["terms_privacy_assent", "electronic_signing_consent", "age_18_confirmation"],
+)
+def test_sign_refused_without_each_affirmation(missing):
+    client = APIClient()
+    sent = upload_document(client).json()
+    token = _session_token(sent["sessions"][0]["id"])
+    payload = {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS}
+    payload[missing] = False
+    response = client.post(f"/api/sessions/{token}/sign/", payload, format="json")
+    assert response.status_code == 400
+    assert missing in response.json()["error"]
+    session = SigningSession.objects.get(token=token)
+    assert session.status == "pending"
+    assert not session.events.filter(event_type="signer.consent").exists()
+    assert not session.events.filter(event_type="signature.submitted").exists()
+
+
+@pytest.mark.django_db
+def test_sign_refused_with_no_affirmations_at_all():
+    client = APIClient()
+    sent = upload_document(client).json()
+    token = _session_token(sent["sessions"][0]["id"])
+    response = client.post(
+        f"/api/sessions/{token}/sign/",
+        {"signature": SIG_DATA_URL, "device_info": {}},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "terms_privacy_assent" in response.json()["error"]
+
+
+@pytest.mark.django_db
+def test_affirmations_recorded_in_audit_trail():
+    client = APIClient()
+    sent = upload_document(client).json()
+    token = _session_token(sent["sessions"][0]["id"])
+    response = client.post(
+        f"/api/sessions/{token}/sign/",
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
+        format="json",
+    )
+    assert response.status_code == 200
+    session = SigningSession.objects.get(token=token)
+    consent = session.events.get(event_type="signer.consent")
+    for key in SIGNER_AFFIRMATIONS:
+        assert consent.payload[key] is True
+    submitted = session.events.get(event_type="signature.submitted")
+    for key in SIGNER_AFFIRMATIONS:
+        assert submitted.payload[key] is True
+    # Photo consent stays separate: no photo, no photo consent, and
+    # the affirmations do not stand in for it.
+    assert submitted.payload["photo_consent"] is False
+    assert verify_chain(session) is True
+
+
+@pytest.mark.django_db
+def test_photo_consent_still_separate_from_affirmations():
+    # All affirmations given, photo attached, photo consent withheld:
+    # still rejected on photo consent alone.
+    client = APIClient()
+    sent = upload_document(client).json()
+    token = _session_token(sent["sessions"][0]["id"])
+    response = client.post(
+        f"/api/sessions/{token}/sign/",
+        {
+            "signature": SIG_DATA_URL,
+            "photo": SIG_DATA_URL,
+            "device_info": {},
+            **SIGNER_AFFIRMATIONS,
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "photo_consent" in response.json()["error"]
+
+
+@pytest.mark.django_db
+def test_send_refused_without_sender_age_representation():
+    client = APIClient()
+    draft = upload_draft(client)
+    assert draft.status_code == 201
+    doc_id = draft.json()["id"]
+    verify_sender(client, doc_id, draft.json().get("draft_token"))
+    response = client.post(
+        f"/api/documents/{doc_id}/send/",
+        {},
+        format="json",
+        HTTP_X_DRAFT_TOKEN=draft.json()["draft_token"],
+    )
+    assert response.status_code == 400
+    assert "sender_age_representation" in response.json()["error"]
+    assert Document.objects.get(pk=doc_id).status == "draft"
+    assert SigningSession.objects.filter(document_id=doc_id).count() == 0
+
+
+@pytest.mark.django_db
+def test_sender_age_representation_recorded_at_send():
+    client = APIClient()
+    sent = upload_document(client).json()
+    session = SigningSession.objects.get(pk=sent["sessions"][0]["id"])
+    created = session.events.get(event_type="session.created")
+    assert created.payload["sender_age_representation"] is True
+
+
+@pytest.mark.django_db
+def test_add_signer_refused_without_sender_age_representation():
+    client = APIClient()
+    sent = upload_document(client).json()
+    doc_id = sent["document"]["id"]
+    response = client.post(
+        f"/api/documents/{doc_id}/sessions/",
+        {"signer_name": "Sender", "signer_email": "sender@example.com"},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "sender_age_representation" in response.json()["error"]
+    assert SigningSession.objects.filter(document_id=doc_id).count() == 1

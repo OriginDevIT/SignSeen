@@ -41,9 +41,18 @@ test("send flow: anonymous upload -> place a field -> review -> send, no email b
   await expect(page.getByText(/Step 2 of 3/)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("draft")).toBe(draftId);
 
-  // The draft has no sessions and nothing was emailed.
+  // The draft has no sessions and nothing was emailed. Tracking
+  // details are sender-only (#433): present the draft token the
+  // wizard stored in sessionStorage.
   const api = await apiContext();
-  const draftRes = await api.get(`/api/documents/${draftId}/`);
+  const draftToken = await page.evaluate(
+    (id) => window.sessionStorage.getItem(`signseen_draft_token:${id}`),
+    draftId,
+  );
+  expect(draftToken).toBeTruthy();
+  const draftRes = await api.get(`/api/documents/${draftId}/`, {
+    headers: { "X-Draft-Token": draftToken! },
+  });
   expect(draftRes.ok()).toBeTruthy();
   const draft = await draftRes.json();
   expect(draft.status).toBe("draft");
@@ -99,7 +108,9 @@ test("send flow: anonymous upload -> place a field -> review -> send, no email b
   await expect(page.getByRole("button", { name: "Copy link" })).toHaveCount(0);
   await signingLinkFromMail(signerEmail);
 
-  const sentRes = await api.get(`/api/documents/${draftId}/`);
+  const sentRes = await api.get(`/api/documents/${draftId}/`, {
+    headers: { "X-Draft-Token": draftToken! },
+  });
   expect((await sentRes.json()).status).toBe("pending");
 
   const msg = await waitForMail(`to:${signerEmail}`, (m) =>

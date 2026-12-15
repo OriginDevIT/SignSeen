@@ -1,6 +1,6 @@
 import { test, expect, devices } from "@playwright/test";
 import { samplePhoto, runId, drawSignature } from "./fixtures";
-import { apiContext, createSigningLink } from "./helpers";
+import { apiContext, createSigningLink, acceptSignerAssent } from "./helpers";
 
 // Sender option (#73): a premium sender requires a witness photo, and
 // the signer cannot seal without one - client gating and server
@@ -41,6 +41,9 @@ test("photo required: sender sets it, signer cannot seal without a photo", async
     data: {
       signature: "data:image/png;base64,AAAA",
       device_info: {},
+      terms_privacy_assent: true,
+      electronic_signing_consent: true,
+      age_18_confirmation: true,
     },
   });
   expect(rejected.status()).toBe(400);
@@ -51,6 +54,7 @@ test("photo required: sender sets it, signer cannot seal without a photo", async
   const signer = await signerContext.newPage();
   try {
     await signer.goto(signingUrl);
+    await acceptSignerAssent(signer);
     await signer.getByRole("button", { name: "Start signing" }).click();
     await expect(signer.locator("canvas")).toBeVisible();
     await drawSignature(signer);
@@ -63,8 +67,11 @@ test("photo required: sender sets it, signer cannot seal without a photo", async
     ).toHaveCount(0);
     await expect(
       signer.getByText(
-        `${senderEmail} requires a witness photo to complete this signing.`
+        new RegExp(`${senderEmail} requires a witness photo`)
       )
+    ).toBeVisible();
+    await expect(
+      signer.getByText(/Declining the photo means declining this signing path/)
     ).toBeVisible();
     const submit = signer.getByRole("button", { name: "Seal it - submit" });
     await expect(submit).toBeDisabled();

@@ -4,11 +4,17 @@ import { renderToString } from "react-dom/server";
 
 import PrivacyPage from "./page";
 
-describe("Privacy page tracking-link disclosure (#188)", () => {
-  it("says a tracking link exposes signer names, emails, and signed times", () => {
+describe("Privacy page tracking disclosure (#433)", () => {
+  it("says tracking details are sender-only and a bare link shows none", () => {
     const html = renderToString(<PrivacyPage />);
     expect(html).toContain(
-      "can see that document’s status, the names and email addresses of its signers, and when each signer signed"
+      "are shown only to the sender account holder or a sender holding the document’s draft token"
+    );
+    expect(html).toContain(
+      "A bare tracking link shows none of those details, and signer sealed-copy emails do not carry a tracking link"
+    );
+    expect(html).not.toContain(
+      "Anyone with a document’s tracking link can see"
     );
   });
 });
