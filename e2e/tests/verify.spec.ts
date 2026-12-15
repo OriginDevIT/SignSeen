@@ -39,7 +39,10 @@ test("verify page: sealed download verifies valid, unsigned PDF invalid", async 
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   expect(doc.signed_file).toBeTruthy();
   const signedRes = await api.get(doc.signed_file);
   expect(signedRes.ok()).toBeTruthy();

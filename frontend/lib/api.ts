@@ -14,9 +14,8 @@ export class ApiError extends Error {
 }
 
 export interface SessionSummary {
-  /** Absent from the anonymous tracking payload (#318), which
-   * carries per-signer progress only - no ids, names, or email
-   * addresses. Present for the owner / draft-token holder. */
+  /** Present only in the sender tracking payload (#433): the
+   * account owner or the draft-token holder. */
   id?: string;
   signer_name?: string;
   signer_email?: string;
@@ -50,8 +49,8 @@ export interface DocumentInfo {
   id: string;
   title: string;
   status: string;
-  /** Absent from the anonymous tracking payload (#318); present
-   * for the owner, the draft-token holder, and dashboard lists. */
+  /** Present for the owner, the draft-token holder, and dashboard
+   * lists; tracking details are sender-only (#433). */
   sender_email?: string;
   /** Sender identity proven for this draft by confirmation code
    * (#370). A verified account sending as itself needs no code. */
@@ -1090,11 +1089,11 @@ export function myDashboard(): Promise<DashboardData> {
 }
 
 /** Tracking page data for a document (status + signed download).
- * The payload is trimmed by caller (#318): the full payload goes
- * to the owner or the draft-token holder; a signer session token
- * gets the tracking fields plus file links; everyone else gets
- * tracking fields only, with no email addresses or file URLs. A
- * draft token also keeps file-download access after send (#308). */
+ * Tracking details are sender-only (#433): the full payload goes
+ * to the owner or the draft-token holder. A signer session token
+ * (or a verified account that signed) gets file links only, with
+ * no tracking details; everyone else gets a generic 403. A draft
+ * token also keeps file-download access after send (#308). */
 export function getDocument(
   docId: string,
   draftToken?: string | null,

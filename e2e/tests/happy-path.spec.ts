@@ -119,7 +119,10 @@ test("happy path: send -> sign with photo -> sealed, audit chain valid", async (
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   expect(doc.signed_file).toBeTruthy();
   // The canonical free-tier sealed document joins the review gallery
   // (step 3): signature placement, photo orientation, certificate

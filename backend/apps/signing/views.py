@@ -681,20 +681,20 @@ def my_documents(request):
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 @authentication_classes([OptionalTokenAuthentication])
 def document_detail(request, doc_id):
-    """Document detail: public tracking view (GET), draft edits
+    """Document detail: sender tracking view (GET), draft edits
     (PATCH), draft discard (DELETE).
 
-    GET is the public tracking view, trimmed by caller (#318). The
-    full payload - sender and signer email addresses, signer list,
-    source URL, file links - goes only to the sender: the
-    authenticated owner or the draft-token holder. A signer
-    presenting a session token for the document, or an account that
-    signed it, gets the tracking fields plus signed file links.
-    Everyone else (anonymous, stale token, another account) gets
-    only what the tracking page renders: title, status, deadline,
-    creation time, and per-signer progress without names or email
-    addresses. The signing_url stays owner-only, and the draft
-    token is exposed only to a caller presenting it on a draft.
+    GET tracking details are sender-only (#433): the full payload -
+    title, status, dates, sender and signer email addresses, signer
+    list, source URL, file links - goes only to the authenticated
+    owner or the draft-token holder. A caller with document file
+    access but no sender credential (a signer session token, or a
+    verified account that signed it) gets file links only, with no
+    tracking details, so the signing ceremony can still offer the
+    sealed download. Everyone else (anonymous, stale token, another
+    account, wrong token) gets a generic 403 with no document
+    details. The signing_url stays owner-only, and the draft token
+    is exposed only to a caller presenting it on a draft.
 
     PATCH is draft-only (#89) and restricted to the sender: the
     authenticated owner, or anyone holding the draft token. DELETE
@@ -722,32 +722,22 @@ def document_detail(request, doc_id):
             if not _is_owner(request, doc):
                 data.pop("signing_url", None)
             return Response(data)
-        # Trimmed tracking payload (#318), built field by field so
-        # a future serializer field cannot leak by default. File
-        # links ride along only for callers with file access (a
-        # signer session token, or an account that signed it).
-        data = {
-            "id": str(doc.id),
-            "title": doc.title,
-            "status": doc.status,
-            "signing_deadline": doc.signing_deadline,
-            "created_at": doc.created_at,
-            "sessions": [
-                {
-                    "order": session.order,
-                    "status": session.status,
-                    "signed_at": session.signed_at,
-                }
-                for session in doc.sessions.all()
-            ],
-        }
         if _has_document_file_access(request, doc):
+            # File links only (#433), built field by field so a
+            # future serializer field cannot leak by default.
             files = DocumentSerializer(
                 doc, context={"file_access": True}
             ).data
-            data["original_file"] = files["original_file"]
-            data["signed_file"] = files["signed_file"]
-        return Response(data)
+            return Response(
+                {
+                    "id": str(doc.id),
+                    "original_file": files["original_file"],
+                    "signed_file": files["signed_file"],
+                }
+            )
+        return _error(
+            "tracking details are available to the sender only", 403
+        )
 
     if request.method == "DELETE":
         # Delete the document and its files, whatever its status.

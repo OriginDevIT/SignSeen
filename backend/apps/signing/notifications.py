@@ -21,8 +21,16 @@ def _brand_name(document) -> str:
     return (owner.brand_name or "").strip() if owner is not None else ""
 
 
-def _email_copy(document, audit_seal: str, recipient: str) -> None:
-    track_url = f"{settings.FRONTEND_URL}/d/{document.id}"
+def _email_copy(
+    document, audit_seal: str, recipient: str, *, include_tracking: bool
+) -> None:
+    # Tracking links go to the sender only (#433): a signer copy
+    # carries the sealed PDF, never a link into sender tracking.
+    track_line = (
+        f"Track status: {settings.FRONTEND_URL}/d/{document.id}\n"
+        if include_tracking
+        else ""
+    )
     brand_name = _brand_name(document)
     # Branded sends (premium) open with the sender's brand; SignSeen
     # remains named as the platform. Default body otherwise.
@@ -31,7 +39,7 @@ def _email_copy(document, audit_seal: str, recipient: str) -> None:
         f"{opening}"
         f'"{document.title}" has been signed.\n\n'
         f"Audit seal: {audit_seal}\n"
-        f"Track status: {track_url}\n\n"
+        f"{track_line}\n"
         "The signed PDF is attached."
     )
     with document.signed_file.open("rb") as f:
@@ -56,19 +64,21 @@ def send_sealed_notifications(document, session, audit_seal: str) -> None:
     email at their own completion step earlier in the sequence)."""
     recipients = []
     if document.sender_email:
-        recipients.append(document.sender_email)
-    seen = {r.lower() for r in recipients}
+        recipients.append((document.sender_email, True))
+    seen = {email.lower() for email, _ in recipients}
     sessions = document.sessions.all()
     if session is not None and all(s.pk != session.pk for s in sessions):
         sessions = [session, *sessions]
     for s in sessions:
         signer_email = (s.signer_email or "").strip()
         if signer_email and signer_email.lower() not in seen:
-            recipients.append(signer_email)
+            recipients.append((signer_email, False))
             seen.add(signer_email.lower())
 
-    for email in recipients:
-        _email_copy(document, audit_seal, email)
+    for email, is_sender in recipients:
+        _email_copy(
+            document, audit_seal, email, include_tracking=is_sender
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +152,9 @@ def send_signer_copy(document, session, audit_seal: str) -> None:
     send_sealed_notifications, which covers every session's email."""
     signer_email = (session.signer_email or "").strip()
     if signer_email and document.signed_file:
-        _email_copy(document, audit_seal, signer_email)
+        _email_copy(
+            document, audit_seal, signer_email, include_tracking=False
+        )
 
 
 # ---------------------------------------------------------------------------
