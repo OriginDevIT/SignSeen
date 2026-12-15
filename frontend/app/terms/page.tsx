@@ -1,4 +1,5 @@
 import LegalDoc from "../../components/LegalDoc";
+import SupportEmail from "../../components/SupportEmail";
 
 export const metadata = { title: "Terms of Service - SignSeen" };
 
@@ -379,7 +380,7 @@ export default function TermsPage() {
 
       <h2 id="section-11">11. Contact</h2>
       <p>
-        Origin Development &amp; IT - support@getsignseen.com.
+        Origin Development &amp; IT - <SupportEmail />.
       </p>
     </LegalDoc>
   );

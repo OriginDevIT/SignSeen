@@ -1,4 +1,5 @@
 import LegalDoc from "../../components/LegalDoc";
+import SupportEmail from "../../components/SupportEmail";
 
 export const metadata = { title: "Privacy Policy - SignSeen" };
 
@@ -249,7 +250,8 @@ export default function PrivacyPage() {
         available, and will describe, as known at the time, the nature
         of the incident, the categories of information affected, the
         measures taken or planned, and how to contact us at
-        support@getsignseen.com. We will also make any notifications to
+        {" "}
+        <SupportEmail />. We will also make any notifications to
         regulators that the law requires of us as operator. Senders
         must keep their contact email address current, tell us promptly
         if they suspect their account, API keys, or documents have been
@@ -367,7 +369,8 @@ export default function PrivacyPage() {
         We will post changes to this policy here with a new “last
         updated” date and, for material changes, notify account holders
         by email. Questions or requests: Origin Development &amp; IT -
-        support@getsignseen.com.
+        {" "}
+        <SupportEmail />.
       </p>
     </LegalDoc>
   );
