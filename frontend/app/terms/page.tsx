@@ -114,12 +114,58 @@ export default function TermsPage() {
         <li>probe, disrupt, or circumvent the service’s security, rate limits, or tier limits, whether through the website, the public API, the MCP server, or an embedded ceremony;</li>
         <li>share account credentials or API keys, use another account’s keys, or embed a signing session that is not yours to present;</li>
         <li>configure webhook endpoints you do not control, or use webhooks, the API, or the MCP server to harvest data about other users or documents;</li>
-        <li>upload malware or attempt to gain unauthorized access to other accounts or documents.</li>
+        <li>upload malware or attempt to gain unauthorized access to other accounts or documents;</li>
+        <li>submit regulated or highly sensitive data in violation of the regulated-data rule below.</li>
       </ul>
       <p>
         We may suspend or terminate accounts and remove documents that
         violate these Terms, without notice where abuse or fraud is
         reasonably suspected.
+      </p>
+      <p>
+        <strong>Regulated and highly sensitive data:</strong> do not
+        submit protected health information (PHI) subject to the U.S.
+        Health Insurance Portability and Accountability Act (HIPAA)
+        through the hosted service unless a business associate
+        agreement (BAA) covering that use is in place. Business
+        associate agreements are not offered by default, and no BAA
+        arises from using the service or from these Terms; unless a
+        separate written agreement provides otherwise, the hosted
+        service must not be used for PHI. The same care applies to
+        other highly sensitive data, such as full payment-card numbers,
+        financial account credentials, passwords, and government-issued
+        identification numbers, and to any other data subject to
+        heightened legal protection: do not submit it unless you have
+        confirmed that the service is appropriate for it, that you have
+        a lawful basis to share it with us and with your signers, and
+        that only the data needed for the signing is included. As the
+        sender, you are responsible for deciding what your documents
+        contain and whether submitting them is lawful. We may remove
+        documents and suspend or terminate accounts that violate this
+        rule.
+      </p>
+      <p>
+        <strong>Security incidents and breach notification:</strong> if
+        we confirm a security incident involving unauthorized access
+        to, or unauthorized disclosure of, personal information or
+        documents held by the hosted service, we will investigate and
+        take reasonable steps to contain it, and we will notify the
+        affected account holders - and, where the affected sender has
+        no account, that sender where we hold a contact address for
+        them - without undue delay after confirmation. Notice will be
+        sent to the email address on the account, or posted on the
+        service where email notice is not available, and will describe,
+        as known at the time, the nature of the incident, the categories
+        of information affected, the measures taken or planned, and how
+        to contact us. We will also make any notifications to regulators
+        that the law requires of us as operator of the hosted service.
+        As the sender, you must keep your contact email address current,
+        tell us promptly if you suspect your account, API keys, or
+        documents have been compromised, and assess and meet any
+        notification duties you owe to your signers, to affected
+        individuals, or to regulators for your documents; we will
+        provide reasonable cooperation for that assessment. Nothing in
+        this section delays a notification that the law requires sooner.
       </p>
 
       <h2 id="section-4">4. Plans, billing, and the account lifecycle</h2>
