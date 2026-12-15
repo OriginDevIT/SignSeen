@@ -68,7 +68,7 @@ describe("Privacy page regulated data and breach notification (#435)", () => {
     expect(html).toContain("if we confirm a security incident involving unauthorized access to, or unauthorized disclosure of, personal information or documents");
     expect(html).toContain("we will notify the affected account holders");
     expect(html).toContain("without undue delay after confirmation");
-    expect(html).toContain("the nature of the incident, the categories of information affected, the measures taken or planned, and how to contact us at support@getsignseen.com");
+    expect(html).toContain("the nature of the incident, the categories of information affected, the measures taken or planned, and how to contact us at");
     expect(html).toContain("any notifications to regulators that the law requires of us as operator");
     expect(html).toContain("assess and meet any notification duties they owe to their signers");
     expect(html).not.toContain("72 hours");

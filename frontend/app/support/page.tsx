@@ -1,4 +1,5 @@
 import HomeHeader from "../../components/HomeHeader";
+import SupportEmail from "../../components/SupportEmail";
 
 export const metadata = { title: "Support - SignSeen" };
 
@@ -29,7 +30,7 @@ export default function SupportPage() {
       </p>
       <p>
         <strong>Email:</strong>{" "}
-        <a href="mailto:support@getsignseen.com">support@getsignseen.com</a>{" "}
+        <SupportEmail link />{" "}
         - include the email address on your account (or the one the
         document was sent to) and, if you have it, the document&apos;s
         tracking ID. Never email us your password or full payment card
@@ -59,7 +60,8 @@ export default function SupportPage() {
           deleted when that record is deleted. The sender can delete
           the document from their dashboard; a signer without an
           account can ask the sender, or contact
-          support@getsignseen.com with enough detail to locate the
+          {" "}
+          <SupportEmail /> with enough detail to locate the
           signing record. The photo is also stamped into the signed
           PDF, so copies already delivered to the sender, the signer,
           or anyone they shared it with cannot be recalled or erased

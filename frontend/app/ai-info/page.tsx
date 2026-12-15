@@ -1,4 +1,5 @@
 import HomeHeader from "../../components/HomeHeader";
+import SupportEmail from "../../components/SupportEmail";
 
 export const metadata = { title: "AI info - SignSeen" };
 
@@ -159,7 +160,8 @@ export default function AiInfoPage() {
           same schedule as the document, and is deleted with it. The
           sender can delete the document from their dashboard; a
           signer without an account can ask the sender or contact
-          support@getsignseen.com. The photo is also stamped into the
+          {" "}
+          <SupportEmail />. The photo is also stamped into the
           signed PDF, so copies already delivered to the parties
           cannot be recalled or erased by deleting the record.
         </li>

@@ -37,7 +37,7 @@ describe("SupportPage retention and photo deletion (#438)", () => {
     );
     expect(html).toContain("The sender can delete the document from their dashboard");
     expect(html).toContain(
-      "a signer without an account can ask the sender, or contact support@getsignseen.com"
+      "a signer without an account can ask the sender, or contact"
     );
     expect(html).toContain(
       "copies already delivered to the sender, the signer, or anyone they shared it with cannot be recalled or erased by deleting the record here"

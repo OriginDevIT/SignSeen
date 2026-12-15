@@ -118,7 +118,7 @@ describe("AI info retention and photo alignment (#438)", () => {
       "A witness photo is retained as part of its document's signing record for as long as that record is kept, on the same schedule as the document, and is deleted with it"
     );
     expect(text).toContain(
-      "a signer without an account can ask the sender or contact support@getsignseen.com"
+      "a signer without an account can ask the sender or contact"
     );
     expect(text).toContain(
       "copies already delivered to the parties cannot be recalled or erased by deleting the record"
