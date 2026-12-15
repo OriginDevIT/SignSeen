@@ -345,6 +345,47 @@ export default function PrivacyPage() {
           deleted when your account closes.
         </li>
       </ul>
+      <p>
+        <strong>Our role.</strong> For documents and signer information
+        a sender submits, the sender decides why the information is
+        processed and we act as their processor (service provider),
+        handling it only to operate the service as described in this
+        policy. For account, billing, and service-operation data, we
+        act as the controller (business) deciding how that data is
+        used. Business customers who need a data processing agreement
+        can request one by contacting us at the address in Section 9.
+      </p>
+      <p>
+        <strong>Where data is stored.</strong> The hosted service
+        stores its data in the United States. If you use the service
+        from outside the United States, your information is transferred
+        to and processed in the United States, where privacy laws may
+        differ from those where you live. Service providers listed in
+        Section 3 may also process data in the United States.
+      </p>
+      <p>
+        <strong>Jurisdiction-specific rights.</strong> Depending on
+        where you live - for example California and other U.S. states
+        with comprehensive privacy laws, the European Economic Area,
+        or the United Kingdom - you may have rights to know what
+        personal information we hold about you, access or receive a
+        copy of it, correct it, delete it, restrict or object to its
+        processing, and not be discriminated against for exercising
+        these rights. We do not sell personal information and do not
+        share it for cross-context behavioral advertising, so there is
+        no sale or sharing to opt out of. To exercise a right, contact
+        us at the address in Section 9; we may need to verify your
+        identity or locate your signing record first, and we will
+        respond within the time the applicable law requires. Where the
+        law allows an authorized agent to act for you, we may require
+        proof of that authorization. If we decline a request, you may
+        appeal by replying to our decision, and you may also complain
+        to your local data protection or consumer protection authority.
+        Some records - in particular a completed signing record held
+        for a counterparty - may be retained where the law or the
+        counterparty's legitimate need for the record requires it, as
+        described above.
+      </p>
 
       <h2>7. Cookies</h2>
       <p>
