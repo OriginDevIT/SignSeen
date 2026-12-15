@@ -478,14 +478,28 @@ export default function AccountPage() {
               <button
                 onClick={() => upgrade("annual")}
                 disabled={busyBilling || !renewalAcknowledged}
-                style={button}
+                style={{
+                  ...button,
+                  opacity: busyBilling || !renewalAcknowledged ? 0.45 : 1,
+                  cursor:
+                    busyBilling || !renewalAcknowledged
+                      ? "not-allowed"
+                      : "pointer",
+                }}
               >
                 {busyBilling ? "…" : "Premium - $50/yr - Save $10/yr"}
               </button>
               <button
                 onClick={() => upgrade("monthly")}
                 disabled={busyBilling || !renewalAcknowledged}
-                style={ghost}
+                style={{
+                  ...ghost,
+                  opacity: busyBilling || !renewalAcknowledged ? 0.45 : 1,
+                  cursor:
+                    busyBilling || !renewalAcknowledged
+                      ? "not-allowed"
+                      : "pointer",
+                }}
               >
                 {busyBilling ? "…" : "Premium - $5/mo"}
               </button>

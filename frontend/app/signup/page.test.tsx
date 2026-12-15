@@ -185,11 +185,16 @@ describe("SignupPage auto-renewal acknowledgment (#432)", () => {
     });
     expect(renewalBox).toHaveProperty("checked", false);
     expect(termsBox).toHaveProperty("checked", false);
+    const submit = screen.getByRole("button", {
+      name: "Create account and continue to payment",
+    }) as HTMLButtonElement;
+    expect(submit).toHaveProperty("disabled", true);
+    // Visibly disabled, not just disabled in code (#454).
+    expect(submit.style.opacity).toBe("0.45");
+    expect(submit.style.cursor).toBe("not-allowed");
     expect(
-      screen.getByRole("button", {
-        name: "Create account and continue to payment",
-      }),
-    ).toHaveProperty("disabled", true);
+      screen.getByText(/Check the auto-renewal box and the Terms/),
+    ).toBeTruthy();
 
     fireEvent.click(termsBox);
     expect(
@@ -199,11 +204,9 @@ describe("SignupPage auto-renewal acknowledgment (#432)", () => {
     ).toHaveProperty("disabled", true);
 
     fireEvent.click(renewalBox);
-    expect(
-      screen.getByRole("button", {
-        name: "Create account and continue to payment",
-      }),
-    ).toHaveProperty("disabled", false);
+    expect(submit).toHaveProperty("disabled", false);
+    expect(submit.style.opacity).toBe("1");
+    expect(submit.style.cursor).toBe("pointer");
 
     fireEvent.click(screen.getByRole("radio", { name: "Free" }));
     expect(
@@ -228,7 +231,7 @@ describe("SignupPage Terms acknowledgment (#439)", () => {
       }),
     ).toHaveProperty("disabled", true);
     expect(
-      screen.getByText(/Check the Terms of Service and Privacy Policy box/),
+      screen.getByText(/Terms of Service and Privacy Policy box above/),
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Terms of Service" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeTruthy();
@@ -236,7 +239,7 @@ describe("SignupPage Terms acknowledgment (#439)", () => {
     fireEvent.click(box);
     expect(box).toHaveProperty("checked", true);
     expect(
-      screen.queryByText(/Check the Terms of Service and Privacy Policy box/),
+      screen.queryByText(/Terms of Service and Privacy Policy box above/),
     ).toBeNull();
     // Premium also requires the auto-renewal acknowledgment.
     expect(

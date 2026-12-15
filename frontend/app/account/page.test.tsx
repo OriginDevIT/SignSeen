@@ -243,6 +243,29 @@ describe("AccountPage premium buttons (#198)", () => {
       screen.getByRole("button", { name: "Premium - $5/mo" }),
     ).toBeTruthy();
   });
+
+  it("upgrade buttons are visibly disabled until the renewal box is checked (#454)", async () => {
+    loadAccount();
+
+    const annual = (await screen.findByRole("button", {
+      name: "Premium - $50/yr - Save $10/yr",
+    })) as HTMLButtonElement;
+    const monthly = screen.getByRole("button", {
+      name: "Premium - $5/mo",
+    }) as HTMLButtonElement;
+    expect(annual).toHaveProperty("disabled", true);
+    expect(annual.style.opacity).toBe("0.45");
+    expect(annual.style.cursor).toBe("not-allowed");
+    expect(monthly.style.opacity).toBe("0.45");
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I understand Premium/ }),
+    );
+    expect(annual).toHaveProperty("disabled", false);
+    expect(annual.style.opacity).toBe("1");
+    expect(annual.style.cursor).toBe("pointer");
+    expect(monthly.style.opacity).toBe("1");
+  });
 });
 
 describe("AccountPage branding logo picker (#199)", () => {

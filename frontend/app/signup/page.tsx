@@ -253,7 +253,17 @@ export default function SignupPage() {
             !acknowledged ||
             (plan !== "free" && !renewalAcknowledged)
           }
-          style={button}
+          style={{
+            ...button,
+            opacity:
+              busy || !acknowledged || (plan !== "free" && !renewalAcknowledged)
+                ? 0.45
+                : 1,
+            cursor:
+              busy || !acknowledged || (plan !== "free" && !renewalAcknowledged)
+                ? "not-allowed"
+                : "pointer",
+          }}
         >
           {busy
             ? "Creating…"
@@ -262,16 +272,20 @@ export default function SignupPage() {
               : "Create account and continue to payment"}
         </button>
       </form>
-      {acknowledged ? (
+      {(!acknowledged || (plan !== "free" && !renewalAcknowledged)) && (
+        <p style={{ fontSize: "0.85rem", opacity: 0.65, margin: 0 }}>
+          {!acknowledged && plan !== "free" && !renewalAcknowledged
+            ? "Check the auto-renewal box and the Terms of Service and Privacy Policy box above to create an account, including with Google."
+            : !acknowledged
+              ? "Check the Terms of Service and Privacy Policy box above to create an account, including with Google."
+              : "Check the auto-renewal box above to continue to payment."}
+        </p>
+      )}
+      {acknowledged && (
         <GoogleSignIn
           onError={setError}
           termsPrivacyAcknowledged={acknowledged}
         />
-      ) : (
-        <p style={{ fontSize: "0.85rem", opacity: 0.65, margin: 0 }}>
-          Check the Terms of Service and Privacy Policy box above to
-          create an account, including with Google.
-        </p>
       )}
       <p style={{ fontSize: "0.9rem", opacity: 0.7, margin: 0 }}>
         Already have one? <a href="/login">Log in</a>
