@@ -351,7 +351,10 @@ describe("auth", () => {
     expect(reqUrl).toContain("/api/billing/checkout/");
     expect(init?.method).toBe("POST");
     // Default plan is annual (#52).
-    expect(JSON.parse(String(init?.body))).toEqual({ plan: "annual" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      plan: "annual",
+      auto_renewal_acknowledged: false,
+    });
     expect(url).toBe("https://checkout.stripe/x");
   });
 
@@ -366,17 +369,23 @@ describe("auth", () => {
     // text/plain, and the API answers 415 Unsupported Media Type.
     const headers = new Headers(init?.headers);
     expect(headers.get("Content-Type")).toBe("application/json");
-    expect(JSON.parse(String(init?.body))).toEqual({ plan: "monthly" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      plan: "monthly",
+      auto_renewal_acknowledged: false,
+    });
   });
 
-  it("startCheckout sends the annual plan on the wire", async () => {
+  it("startCheckout sends the annual plan and acknowledgment on the wire (#432)", async () => {
     const { startCheckout } = await import("./api");
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({ url: "https://checkout.stripe/y" })
     );
-    await startCheckout("annual");
+    await startCheckout("annual", true);
     const [, init] = vi.mocked(fetch).mock.calls[0];
-    expect(JSON.parse(String(init?.body))).toEqual({ plan: "annual" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      plan: "annual",
+      auto_renewal_acknowledged: true,
+    });
   });
 
   it("pauseBilling posts to the pause endpoint", async () => {

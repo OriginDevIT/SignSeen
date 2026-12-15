@@ -122,6 +122,8 @@ cron on the host (times are examples):
 0 * * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py send_signing_reminders
 # Billing lifecycle: suspended 180d -> expired; expired 180d -> documents purged
 45 3 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py enforce_billing_lifecycle
+# Annual Premium renewal reminders: one email 30 to 60 days before renewal
+0 4 * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py send_annual_renewal_reminders
 # Webhook retries: failed deliveries retry with backoff (docs/webhooks.md)
 * * * * * cd /path/to/SignSeen && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod exec -T api python manage.py process_webhook_retries
 ```

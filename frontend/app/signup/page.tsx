@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { signup, startCheckout } from "../../lib/api";
 import HomeHeader from "../../components/HomeHeader";
 import GoogleSignIn from "../../components/GoogleSignIn";
+import AutoRenewalAcknowledgment from "../../components/AutoRenewalAcknowledgment";
 import PasswordInput from "../../components/PasswordInput";
 
 const card: React.CSSProperties = {
@@ -55,6 +56,9 @@ export default function SignupPage() {
   const [acknowledged, setAcknowledged] = useState(false);
   // Annual premium is the default selection.
   const [plan, setPlan] = useState<"free" | "monthly" | "annual">("annual");
+  // Auto-renewal acknowledgment (#432): unchecked by default, and
+  // required before premium payment. The free plan needs none.
+  const [renewalAcknowledged, setRenewalAcknowledged] = useState(false);
 
   // Arriving from a signing done screen ("Create a free account" after
   // leaving an email at completion): pre-fill that email so the new
@@ -79,7 +83,7 @@ export default function SignupPage() {
       // checkout fails here the account stays free and the sender
       // can upgrade later from the account page.
       try {
-        window.location.href = await startCheckout(plan);
+        window.location.href = await startCheckout(plan, renewalAcknowledged);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Checkout failed");
         setBusy(false);
@@ -215,6 +219,13 @@ export default function SignupPage() {
             Premium - $5/month
           </label>
         </fieldset>
+        {plan !== "free" && (
+          <AutoRenewalAcknowledgment
+            plan={plan}
+            checked={renewalAcknowledged}
+            onChange={setRenewalAcknowledged}
+          />
+        )}
         <label
           style={{
             display: "flex",
@@ -235,7 +246,15 @@ export default function SignupPage() {
             <a href="/privacy">Privacy Policy</a>.
           </span>
         </label>
-        <button type="submit" disabled={busy || !acknowledged} style={button}>
+        <button
+          type="submit"
+          disabled={
+            busy ||
+            !acknowledged ||
+            (plan !== "free" && !renewalAcknowledged)
+          }
+          style={button}
+        >
           {busy
             ? "Creating…"
             : plan === "free"

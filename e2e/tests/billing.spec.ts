@@ -28,6 +28,9 @@ test("billing unconfigured: upgrade fails cleanly, account stays free", async ({
   await expect(page.getByRole("heading", { name: "Your documents" })).toBeVisible();
   await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText("Free plan")).toBeVisible();
+  await page
+    .getByRole("checkbox", { name: /I understand Premium renews/ })
+    .check();
   await page.getByRole("button", { name: "Premium - $50/yr" }).click();
   await expect(
     page.getByText("billing is not configured on this server"),
@@ -67,6 +70,9 @@ test("billing checkout: 4242 card -> return -> signed webhook -> Premium", async
   const accountId = (await loginRes.json()).account.id;
 
   await page.getByRole("link", { name: "Account" }).click();
+  await page
+    .getByRole("checkbox", { name: /I understand Premium renews/ })
+    .check();
   await page.getByRole("button", { name: "Premium - $50/yr" }).click();
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 30_000 });
   // Stripe's hosted Checkout is a real form (no iframes): the

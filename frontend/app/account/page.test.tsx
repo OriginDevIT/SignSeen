@@ -133,6 +133,8 @@ describe("AccountPage moved boxes (#417)", () => {
     expect(
       screen.getByRole("button", { name: "Pause subscription" })
     ).toBeTruthy();
+    // Online cancellation path is stated on the account page (#432).
+    expect(screen.getByText(/You can cancel online at any time/)).toBeTruthy();
   });
 
   it("the branding upgrade notice is a checkout button (annual by default)", async () => {
@@ -156,8 +158,16 @@ describe("AccountPage moved boxes (#417)", () => {
     try {
       loadAccount();
       fireEvent.click(await screen.findByRole("button", { name: "upgrade" }));
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: /I understand Premium is \$50\/year/,
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      );
       await waitFor(() =>
-        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual"),
+        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual", true),
       );
       expect(navigatedTo).toBe("https://checkout.stripe.test/session-1");
     } finally {
