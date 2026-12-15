@@ -101,9 +101,9 @@ export default function Home() {
           Send a document, your signer scans a QR code and signs on their
           phone in moments - and every signature carries a
           tamper-evident audit trail. Anyone can check a sealed document
-          afterwards on our public verify page, free, with no account -
-          no other major e-signature tool offers one. No accounts for
-          signers, no per-envelope fees, no certificates to install.
+          afterwards on our public verify page, free, with no account.
+          No accounts for signers, no per-envelope fees, no certificates
+          to install.
         </p>
         <p
           style={{
@@ -126,7 +126,10 @@ export default function Home() {
             fontSize: "0.95rem",
           }}
         >
-          Signatures are legally binding under the ESIGN Act and UETA.
+          Signatures can be legally binding under the ESIGN Act and
+          UETA when both parties consent to sign electronically and
+          the document is in a category the law permits for
+          electronic signing.
         </p>
         <div
           style={{
@@ -165,10 +168,10 @@ export default function Home() {
           <div style={card}>
             <p style={cardTitle}>2 · Seen</p>
             <p style={cardText}>
-              When you ask for it, the signer snaps a quick photo with
-              the front camera at the moment of signing. A picture of a
-              real person, present at signing - the piece every other
-              lightweight e-signature tool leaves out.
+              When you ask for it, and the signer gives separate
+              explicit consent, the signer snaps a quick photo with the
+              front camera at the moment of signing. A picture of a real
+              person, present at signing, kept with the signing record.
             </p>
           </div>
           <div style={card}>
@@ -187,12 +190,14 @@ export default function Home() {
       <div style={{ ...wrap, ...section }}>
         <h2 style={h2}>Simple signatures, serious evidence</h2>
         <p style={lead}>
-          SignSeen uses <strong>simple electronic signatures</strong> -
-          the kind the U.S. ESIGN Act and state UETA laws treat as
-          legally equivalent to pen-on-paper for the vast majority of
-          documents (contracts, NDAs, HR forms, waivers, consent forms),
-          provided both sides agreed to sign electronically and the
-          record is kept.
+          SignSeen uses <strong>simple electronic signatures</strong>.
+          Under the U.S. ESIGN Act and state UETA laws, a simple
+          electronic signature can be legally effective for many
+          documents (contracts, NDAs, HR forms, waivers, consent
+          forms), when both sides consent to sign electronically, the
+          document category is one the law permits for electronic
+          signing, and the record is kept. Some categories are
+          excluded by law; see the Questions section below.
         </p>
         <p style={lead}>
           PKI “digital signatures” take a different route: certificates
@@ -203,11 +208,12 @@ export default function Home() {
           is a non-starter.
         </p>
         <p style={lead}>
-          So we closed the simple signature’s one real gap -
-          attribution, “was it really them?” - with the ceremony itself:
-          document hashing, server-side timestamps, device evidence, and
-          an optional photo of the signer. That’s the evidence that
-          actually answers a dispute.
+          The ceremony adds evidence on attribution - “was it really
+          them?” - through document hashing, server-side timestamps,
+          device session evidence, explicit consent recorded in the
+          audit trail, and an optional photo of the signer taken with
+          separate explicit consent. That evidence can help answer a
+          dispute; it does not decide one.
         </p>
       </div>
 
@@ -216,13 +222,16 @@ export default function Home() {
         <h2 style={h2}>Honest about device evidence</h2>
         <p style={lead}>
           For each signing we record the session evidence a browser can
-          honestly provide: device type, user agent, IP address, and the
-          server timestamp. It corroborates that a signature came through
-          a specific session at a specific time - it is not a hardware
-          ID, and we don’t pretend otherwise. A hardware-backed WebAuthn
-          mode is designed into the audit schema for the future. And we
-          never fingerprint or track anyone beyond what the audit trail
-          needs.
+          honestly provide: device type, browser and user agent
+          information, IP address, and the server timestamp, as
+          described in the Privacy Policy. It corroborates that a
+          signature came through a specific session at a specific time
+          - it is not a hardware ID, and we don’t pretend otherwise. A
+          hardware-backed WebAuthn mode is designed into the audit
+          schema for the future. We do not use advertising or
+          cross-site tracking cookies. Document status tracking is
+          for the sender or account owner of that document, not a
+          public tracking page.
         </p>
       </div>
 
@@ -233,18 +242,20 @@ export default function Home() {
           <div style={card}>
             <p style={cardTitle}>Free - $0</p>
             <p style={cardText}>
-              No monthly limit - 1 document pending at a time · up to 2
-              signers per document (parallel only - add yourself as the
-              second signer) · 100 MB storage · documents pending up to 30
-              days · attribution mark on signed PDFs. No account needed to
-              send a document.
+              No monthly limit - 1 document pending at a time · one
+              signer plus the sender per document (parallel only; the
+              sender may sign as the second signer, and there is no
+              second outside signer on the free tier) · 100 MB storage ·
+              documents pending up to 30 days · attribution mark on
+              signed PDFs. No account needed to send a document.
             </p>
           </div>
           <div style={card}>
             <p style={cardTitle}>Premium - $5/mo or $50/yr</p>
             <p style={cardText}>
               Document library with 5 GB storage · multi-signer
-              workflows · status tracking and signing alerts · custom
+              workflows · sender-only status tracking for your own
+              documents and signing alerts · custom
               branding · no attribution mark. Pause or cancel any time;
               if a payment fails your documents are kept through a long
               grace window, never deleted on the spot.
@@ -266,14 +277,17 @@ export default function Home() {
       <div style={{ ...wrap, ...section }}>
         <h2 style={h2}>Questions</h2>
         <Faq q="Is a SignSeen signature legally binding?">
-          Simple electronic signatures are legally equivalent to
-          handwritten ones for most documents under the ESIGN Act and
-          UETA, when both parties consent to sign electronically.
-          SignSeen records that consent and keeps the audit record. Some
-          documents are excluded by law (wills and certain family-law,
-          court, and real-estate documents, for example) - when in doubt,
-          ask your own counsel. SignSeen isn’t a law firm and can’t
-          advise you on a specific document.
+          A simple electronic signature can be legally effective for
+          many documents under the ESIGN Act and UETA, when both
+          parties consent to sign electronically and the document
+          category is one the law permits for electronic signing.
+          SignSeen requires explicit consent to sign electronically
+          before signing, records that consent in the audit trail,
+          and keeps the audit record. Some documents are excluded by
+          law (wills and certain family-law, court, and real-estate
+          documents, for example) - when in doubt, ask your own
+          counsel. SignSeen isn’t a law firm and can’t advise you on a
+          specific document.
         </Faq>
         <Faq q="Do signers need an account or an app?">
           No. The signer opens a link or scans a QR code, signs in the
@@ -281,11 +295,13 @@ export default function Home() {
           document library.
         </Faq>
         <Faq q="What happens to the witness photo?">
-          It becomes part of that document’s signing record - nothing
-          else. Photos are never used for advertising, profiling, or
-          training models, and they are deleted on the same schedule as
-          the document itself. The sender chooses whether a document asks
-          for a photo at all.
+          A photo is taken only with the signer’s separate explicit
+          consent, which is recorded in the audit trail. It becomes
+          part of that document’s signing record - nothing else.
+          Photos are never used for advertising, profiling, or
+          training models, and they are deleted on the same schedule
+          as the document itself. The sender chooses whether a
+          document asks for a photo at all.
         </Faq>
         <Faq q="How long do you keep my documents?">
           On the free tier, pending documents are marked expired and no
