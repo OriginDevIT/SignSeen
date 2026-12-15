@@ -112,9 +112,9 @@ def test_unverified_signer_email_match_gets_no_archive_or_file_access(tmp_path):
         # token) in the detail payload, and downloads denied.
         body = signer_client.get("/api/documents/mine/").json()
         assert body["signed_documents"] == []
-        detail = signer_client.get(f"/api/documents/{doc.id}/").json()
-        assert "original_file" not in detail
-        assert "signed_file" not in detail
+        detail_response = signer_client.get(f"/api/documents/{doc.id}/")
+        assert detail_response.status_code == 403
+        assert set(detail_response.json()) == {"error"}
         for kind in ("original", "signed"):
             url = f"/api/documents/{doc.id}/files/{kind}/"
             assert signer_client.get(url).status_code == 403
@@ -132,6 +132,8 @@ def test_unverified_signer_email_match_gets_no_archive_or_file_access(tmp_path):
         assert [d["id"] for d in body["signed_documents"]] == [str(doc.id)]
         assert body["signed_documents"][0]["signed_file"] is not None
         detail = signer_client.get(f"/api/documents/{doc.id}/").json()
+        # File links only - no tracking details (#433).
+        assert set(detail) == {"id", "original_file", "signed_file"}
         assert detail["signed_file"].startswith(
             f"/api/documents/{doc.id}/files/signed/?download_token="
         )
@@ -185,14 +187,12 @@ def test_serializer_file_fields_null_without_access(tmp_path):
         doc = _document(owner=owner)
         _session(doc)
 
-        # Anonymous and other-account detail payloads are trimmed
-        # (#318): the file fields are absent entirely.
-        anon = APIClient().get(f"/api/documents/{doc.id}/").json()
-        assert "original_file" not in anon
-        assert "signed_file" not in anon
-        other = other_client.get(f"/api/documents/{doc.id}/").json()
-        assert "original_file" not in other
-        assert "signed_file" not in other
+        # Anonymous and other-account detail requests are refused
+        # (#433): no tracking details and no file fields.
+        for client in (APIClient(), other_client):
+            response = client.get(f"/api/documents/{doc.id}/")
+            assert response.status_code == 403
+            assert set(response.json()) == {"error"}
 
         own = owner_client.get(f"/api/documents/{doc.id}/").json()
         assert own["signed_file"].startswith(
@@ -216,6 +216,7 @@ def test_serializer_file_fields_null_without_access(tmp_path):
             )
             .json()
         )
+        assert set(signer) == {"id", "original_file", "signed_file"}
         assert signer["signed_file"] is not None
 
 

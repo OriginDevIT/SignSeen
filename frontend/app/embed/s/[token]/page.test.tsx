@@ -67,6 +67,16 @@ function postedMessages(postSpy: ReturnType<typeof vi.spyOn>) {
   return postSpy.mock.calls.map((call) => call[0]);
 }
 
+function acceptAssent() {
+  for (const name of [
+    /I agree to the Terms of Service and Privacy Policy/,
+    /I consent to sign this document electronically/,
+    /I confirm that I am 18 years of age or older/,
+  ]) {
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  }
+}
+
 describe("EmbedSignPage (#262)", () => {
   let postSpy: ReturnType<typeof vi.spyOn>;
 
@@ -123,6 +133,7 @@ describe("EmbedSignPage (#262)", () => {
     render(<EmbedSignPage />);
     await screen.findByText("Contract");
     postSpy.mockClear();
+    acceptAssent();
     fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("Sign to seal the document");
     expect(postedMessages(postSpy)).toContainEqual({
@@ -141,6 +152,7 @@ describe("EmbedSignPage (#262)", () => {
     } as never);
     render(<EmbedSignPage />);
     await screen.findByText("Contract");
+    acceptAssent();
     fireEvent.click(screen.getByText("Start signing"));
     await screen.findByText("Sign to seal the document");
     fireEvent.click(screen.getByText("Looks good - continue"));

@@ -19,11 +19,11 @@ describe("VerifyPage", () => {
     expect(html).toContain("We don");
     expect(html).toContain("store your document.");
     expect(html).toContain("deleted right away");
-    // Honest semantics: a copy verifies as valid; this proves
-    // genuineness, not uniqueness.
-    expect(html).toContain(
-      "A copy of a genuine sealed document verifies as valid.",
-    );
+    // Honest semantics: a copy verifies as valid; this shows a
+    // match with the sealed record, not uniqueness.
+    expect(html).toContain("A copy of a sealed document verifies as valid.");
+    expect(html).toContain("shows the file matches the sealed record");
+    expect(html).not.toContain("proves");
     expect(html).toContain("not that it is the only or original copy.");
     // Rate limits are disclosed up front, before the user hits them.
     expect(html).toContain("one document per minute");
@@ -33,7 +33,8 @@ describe("VerifyPage", () => {
   it("explains what sealed means, what Valid and Invalid mean, and what to do if Invalid", () => {
     const html = renderToString(<VerifyPage />);
     expect(html).toContain("Sealed means locked");
-    expect(html).toContain("A Valid result means the file matches the sealed original.");
+    expect(html).toContain("A Valid result means the");
+    expect(html).toContain("file matches the sealed record.");
     expect(html).toContain("An Invalid result means it does not match");
     expect(html).toContain("ask the sender for a fresh copy of the sealed file.");
   });
@@ -71,7 +72,7 @@ describe("VerifyPage", () => {
     expect(html).not.toContain("deleted right away");
     // The shared semantics still hold in local mode.
     expect(html).toContain(
-      "A copy of a genuine sealed document verifies as valid.",
+      "A copy of a sealed document verifies as valid.",
     );
     expect(html).toContain("one document per minute");
   });

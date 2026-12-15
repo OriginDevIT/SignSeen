@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 from apps.signing.models import AuditEvent, Document, SigningReminder, SigningSession
 from apps.signing.tests import (
     SIG_DATA_URL,
+    SIGNER_AFFIRMATIONS,
     _session_token,
     make_pdf_bytes,
     upload_document,
@@ -64,7 +65,7 @@ def _send_with_deadline(client, deadline, reminders_enabled=None):
     token = draft.json()["draft_token"]
     return client.post(
         f"/api/documents/{doc_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=token,
     )
@@ -221,7 +222,7 @@ def test_send_with_a_passed_deadline_is_rejected():
     doc.save(update_fields=["signing_deadline"])
     response = client.post(
         f"/api/documents/{doc_id}/send/",
-        {},
+        {"sender_age_representation": True},
         format="json",
         HTTP_X_DRAFT_TOKEN=token,
     )
@@ -301,7 +302,7 @@ def test_reminder_command_ignores_a_signed_session():
     token = _session_token(session.id)
     signed = client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL},
+        {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS},
         format="json",
     )
     assert signed.status_code == 200
@@ -414,7 +415,7 @@ def test_reminders_switch_rejected_once_the_document_is_signed():
     assert (
         client.post(
             f"/api/sessions/{token}/sign/",
-            {"signature": SIG_DATA_URL},
+            {"signature": SIG_DATA_URL, **SIGNER_AFFIRMATIONS},
             format="json",
         ).status_code
         == 200

@@ -330,6 +330,50 @@ def _parse_reminders_enabled(data):
     return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _affirmed(data, key) -> bool:
+    """An explicit affirmation on the wire (#429): JSON true, or the
+    form-string spellings the multipart intakes accept. Anything
+    else - absent, false, a stray string - is not an affirmation."""
+    raw = data.get(key) if hasattr(data, "get") else None
+    if raw is True:
+        return True
+    return isinstance(raw, str) and raw.strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+# The signer affirmations required before a signature is accepted
+# (#429), in ceremony order: assent to the hosted Terms and Privacy
+# notice, explicit consent to sign electronically, and confirmation
+# of being 18 or older. Photo consent stays separate and is only
+# required when a photo is submitted.
+SIGNER_AFFIRMATIONS = (
+    (
+        "terms_privacy_assent",
+        "terms_privacy_assent is required: the signer must agree to "
+        "the Terms and Privacy notice before signing",
+    ),
+    (
+        "electronic_signing_consent",
+        "electronic_signing_consent is required: the signer must "
+        "consent to sign electronically before signing",
+    ),
+    (
+        "age_18_confirmation",
+        "age_18_confirmation is required: the signer must confirm "
+        "they are 18 or older before signing",
+    ),
+)
+
+SENDER_AGE_REPRESENTATION_ERROR = (
+    "sender_age_representation is required: the sender must "
+    "represent that each signer is 18 or older"
+)
+
+
 def _error(message: str, code=status.HTTP_400_BAD_REQUEST) -> Response:
     return Response({"error": message}, status=code)
 
@@ -638,20 +682,20 @@ def my_documents(request):
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 @authentication_classes([OptionalTokenAuthentication])
 def document_detail(request, doc_id):
-    """Document detail: public tracking view (GET), draft edits
+    """Document detail: sender tracking view (GET), draft edits
     (PATCH), draft discard (DELETE).
 
-    GET is the public tracking view, trimmed by caller (#318). The
-    full payload - sender and signer email addresses, signer list,
-    source URL, file links - goes only to the sender: the
-    authenticated owner or the draft-token holder. A signer
-    presenting a session token for the document, or an account that
-    signed it, gets the tracking fields plus signed file links.
-    Everyone else (anonymous, stale token, another account) gets
-    only what the tracking page renders: title, status, deadline,
-    creation time, and per-signer progress without names or email
-    addresses. The signing_url stays owner-only, and the draft
-    token is exposed only to a caller presenting it on a draft.
+    GET tracking details are sender-only (#433): the full payload -
+    title, status, dates, sender and signer email addresses, signer
+    list, source URL, file links - goes only to the authenticated
+    owner or the draft-token holder. A caller with document file
+    access but no sender credential (a signer session token, or a
+    verified account that signed it) gets file links only, with no
+    tracking details, so the signing ceremony can still offer the
+    sealed download. Everyone else (anonymous, stale token, another
+    account, wrong token) gets a generic 403 with no document
+    details. The signing_url stays owner-only, and the draft token
+    is exposed only to a caller presenting it on a draft.
 
     PATCH is draft-only (#89) and restricted to the sender: the
     authenticated owner, or anyone holding the draft token. DELETE
@@ -679,32 +723,22 @@ def document_detail(request, doc_id):
             if not _is_owner(request, doc):
                 data.pop("signing_url", None)
             return Response(data)
-        # Trimmed tracking payload (#318), built field by field so
-        # a future serializer field cannot leak by default. File
-        # links ride along only for callers with file access (a
-        # signer session token, or an account that signed it).
-        data = {
-            "id": str(doc.id),
-            "title": doc.title,
-            "status": doc.status,
-            "signing_deadline": doc.signing_deadline,
-            "created_at": doc.created_at,
-            "sessions": [
-                {
-                    "order": session.order,
-                    "status": session.status,
-                    "signed_at": session.signed_at,
-                }
-                for session in doc.sessions.all()
-            ],
-        }
         if _has_document_file_access(request, doc):
+            # File links only (#433), built field by field so a
+            # future serializer field cannot leak by default.
             files = DocumentSerializer(
                 doc, context={"file_access": True}
             ).data
-            data["original_file"] = files["original_file"]
-            data["signed_file"] = files["signed_file"]
-        return Response(data)
+            return Response(
+                {
+                    "id": str(doc.id),
+                    "original_file": files["original_file"],
+                    "signed_file": files["signed_file"],
+                }
+            )
+        return _error(
+            "tracking details are available to the sender only", 403
+        )
 
     if request.method == "DELETE":
         # Delete the document and its files, whatever its status.
@@ -1114,7 +1148,7 @@ def confirm_sender_verification(request, doc_id):
 
 
 
-def send_draft(doc, account):
+def send_draft(doc, account, sender_age_representation=False):
     """Shared send core (#89 web flow + #260 public API): turn a draft
     into a pending document.
 
@@ -1131,6 +1165,11 @@ def send_draft(doc, account):
     """
     if doc.status != Document.Status.DRAFT:
         return None, _error("only a draft can be sent", 409)
+    # Sender representation (#429): sending is only possible when
+    # the sender represents that each signer is 18 or older. The
+    # representation is recorded in each session's audit trail.
+    if not sender_age_representation:
+        return None, _error(SENDER_AGE_REPRESENTATION_ERROR)
     is_premium = (
         account is not None
         and getattr(account, "is_authenticated", False)
@@ -1208,6 +1247,7 @@ def send_draft(doc, account):
                     "signer_name": session.signer_name,
                     "signer_email": session.signer_email,
                     "order": session.order,
+                    "sender_age_representation": True,
                 },
             )
             sessions.append(session)
@@ -1255,7 +1295,13 @@ def send_document(request, doc_id):
     if not _is_draft_editor(request, doc):
         return _error("only the sender can send this draft", 403)
     account = request.user if request.user.is_authenticated else None
-    sessions, err = send_draft(doc, account)
+    sessions, err = send_draft(
+        doc,
+        account,
+        sender_age_representation=_affirmed(
+            request.data, "sender_age_representation"
+        ),
+    )
     if err is not None:
         return err
     return Response(
@@ -1590,6 +1636,10 @@ def create_session(request, doc_id):
         signer_name = clean_signer_name(request.data.get("signer_name"))
     except ValueError as exc:
         return _error(str(exc))
+    # Adding a signer carries the same sender representation as
+    # the send step (#429): the added signer is 18 or older.
+    if not _affirmed(request.data, "sender_age_representation"):
+        return _error(SENDER_AGE_REPRESENTATION_ERROR)
     try:
         check_can_create_session(doc, signer_email)
     except LimitExceeded as exc:
@@ -1613,6 +1663,7 @@ def create_session(request, doc_id):
             "signer_name": session.signer_name,
             "signer_email": session.signer_email,
             "order": session.order,
+            "sender_age_representation": True,
         },
     )
     # Email delivery (#13): a pre-defined signer whose session is
@@ -1798,6 +1849,17 @@ def submit_signature(request, token):
     if not session.is_usable():
         return _error("session is expired or already signed", 410)
 
+    # Signer assent (#429): no signature is accepted without the
+    # pre-signing affirmations - Terms/Privacy assent, explicit
+    # electronic-signing consent, and 18+ confirmation. Client
+    # gating alone is not enforcement, so each is checked here and
+    # recorded in the audit trail below.
+    affirmations = {}
+    for key, message in SIGNER_AFFIRMATIONS:
+        if not _affirmed(request.data, key):
+            return _error(message)
+        affirmations[key] = True
+
     try:
         signature_png = _decode_data_url(request.data.get("signature", ""), "signature")
     except ValueError as exc:
@@ -1870,10 +1932,23 @@ def submit_signature(request, token):
             with open(photo_path, "wb") as f:
                 f.write(photo_png)
 
+        # The assent/consent/age affirmations are their own audit
+        # event (#429), chained immediately before the submission
+        # they authorize; photo consent stays a separate field on
+        # the submission itself.
+        record_event(
+            session,
+            "signer.consent",
+            {
+                "document_id": str(doc.id),
+                **affirmations,
+            },
+        )
         submitted = record_event(
             session,
             "signature.submitted",
             {
+                **affirmations,
                 "signature_sha256": sig_digest,
                 "signature_file": sig_name,
                 "photo_sha256": photo_digest,

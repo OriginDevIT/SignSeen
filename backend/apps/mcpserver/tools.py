@@ -189,9 +189,16 @@ def list_signers(server, arguments: dict) -> dict:
 
 def send_document(server, arguments: dict) -> dict:
     doc_id = _document_id(arguments)
+    # The sender representation (#429) is forwarded as given: the
+    # API rejects the send unless it is explicitly true.
     request = _FACTORY.post(
         f"/api/v1/documents/{doc_id}/send/",
-        {},
+        {
+            "sender_age_representation": arguments.get(
+                "sender_age_representation"
+            )
+            is True
+        },
         format="json",
         **_auth_headers(server.api_key),
     )
@@ -366,7 +373,9 @@ TOOLS = [
         "description": (
             "Send a draft document for signature. Signers get their "
             "signing links by email; the result carries signer status "
-            "only, never the links."
+            "only, never the links. Requires "
+            "sender_age_representation=true: the sender represents "
+            "that each signer is 18 or older."
         ),
         "inputSchema": _schema(
             {
@@ -374,8 +383,15 @@ TOOLS = [
                     "type": "string",
                     "description": "The document's UUID.",
                 },
+                "sender_age_representation": {
+                    "type": "boolean",
+                    "description": (
+                        "Must be true: the sender represents that "
+                        "each signer is 18 or older."
+                    ),
+                },
             },
-            ["document_id"],
+            ["document_id", "sender_age_representation"],
         ),
         "handler": send_document,
     },

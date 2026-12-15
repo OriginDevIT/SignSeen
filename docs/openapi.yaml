@@ -279,9 +279,25 @@ paths:
         sessions are created and no signer email is sent; the draft
         stays a draft. The confirmation endpoints do not accept API
         keys, so verify the account email in the web app first, then
-        send again.
+        send again. The request body must carry
+        `sender_age_representation: true`: the sender represents
+        that each signer is 18 or older. Without it the send is
+        rejected with 400 and no sessions are created.
       parameters:
         - $ref: "#/components/parameters/DocId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sender_age_representation]
+              properties:
+                sender_age_representation:
+                  type: boolean
+                  description: >-
+                    Must be true. The sender represents that each
+                    signer is 18 or older.
       responses:
         "201":
           description: Document sent.

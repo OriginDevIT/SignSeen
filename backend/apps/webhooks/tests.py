@@ -34,6 +34,12 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 SIG_DATA_URL = "data:image/png;base64," + base64.b64encode(TINY_PNG).decode()
+# Pre-signing affirmations (#429) every sign submit must carry.
+SIGNER_AFFIRMATIONS = {
+    "terms_privacy_assent": True,
+    "electronic_signing_consent": True,
+    "age_18_confirmation": True,
+}
 
 RECEIVER_URL = "https://receiver.example.com/hooks/signseen"
 
@@ -84,7 +90,7 @@ def _create_doc(client, title="Contract"):
 
 
 def _send_doc(client, doc_id):
-    return client.post(f"/api/v1/documents/{doc_id}/send/", {}, format="json")
+    return client.post(f"/api/v1/documents/{doc_id}/send/", {"sender_age_representation": True}, format="json")
 
 
 def _session_token(session_id):
@@ -94,7 +100,7 @@ def _session_token(session_id):
 def _sign_session(client, token):
     return client.post(
         f"/api/sessions/{token}/sign/",
-        {"signature": SIG_DATA_URL, "device_info": {}},
+        {"signature": SIG_DATA_URL, "device_info": {}, **SIGNER_AFFIRMATIONS},
         format="json",
     )
 

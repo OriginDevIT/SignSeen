@@ -302,3 +302,6 @@ not tax-deductible charitable donations.
 ## License
 
 SignSeen is open source under the GNU General Public License v3.0 - see [LICENSE](LICENSE).
+The license grants no trademark rights in the SignSeen name or
+logo; permitted nominative use and naming expectations for forks
+and hosted services are in [TRADEMARK.md](TRADEMARK.md).

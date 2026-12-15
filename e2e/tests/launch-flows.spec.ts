@@ -11,6 +11,7 @@ import {
   sealCeremony,
   signingLinkFromMail,
   waitForMail,
+  acceptSenderAgeRepresentation,
 } from "./helpers";
 
 // Launch-flow coverage (#423): sender email confirmation, signer
@@ -43,6 +44,9 @@ test("sender confirmation: send blocked until the emailed code is confirmed, wro
     .click();
   await expect(page.getByText(/Step 3 of 3/)).toBeVisible();
 
+  // Sender representation (#429) first, so the disabled state below
+  // is the email confirmation gate alone.
+  await acceptSenderAgeRepresentation(page);
   // Anonymous sender: the confirmation panel is up and Send is
   // disabled before any code is requested.
   await expect(page.getByText("Confirm your email first")).toBeVisible();
@@ -269,7 +273,10 @@ test("on-device verify: sealed ASCII85 document verifies valid in the browser", 
   });
   expect(docRes.ok()).toBeTruthy();
   const doc = await docRes.json();
-  expect(doc.status).toBe("signed");
+  // Tracking details are sender-only (#433): a signer session
+  // token gets file links only, no status or title.
+  expect(doc.status).toBeUndefined();
+  expect(doc.title).toBeUndefined();
   const signedRes = await api.get(doc.signed_file);
   expect(signedRes.ok()).toBeTruthy();
   const signedBytes = await signedRes.body();
@@ -287,7 +294,7 @@ test("on-device verify: sealed ASCII85 document verifies valid in the browser", 
   });
   await page.getByRole("button", { name: "Verify on this device" }).click();
   await expect(
-    page.getByText("Valid - this is a genuine document sealed by SignSeen."),
+    page.getByText("Valid - this file matches the sealed record."),
   ).toBeVisible();
   await expect(page.getByText(title)).toBeVisible();
   await expect(
