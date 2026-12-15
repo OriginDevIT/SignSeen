@@ -96,10 +96,13 @@ export default function SendPage() {
   // Premium checkout for a logged-in sender (annual is the default
   // plan); anonymous visitors go to account creation instead, which
   // the upgrade notices handle by rendering a signup link.
-  const startUpgrade = async () => {
+  const startUpgrade = async (autoRenewalAcknowledged: boolean) => {
     setError("");
     try {
-      window.location.href = await startCheckout("annual");
+      window.location.href = await startCheckout(
+        "annual",
+        autoRenewalAcknowledged,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout failed");
     }

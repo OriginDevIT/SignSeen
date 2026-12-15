@@ -1068,12 +1068,24 @@ describe("SendPage upgrade notices (#151)", () => {
         name: "Upgrade to enable it.",
       });
       fireEvent.click(photoUpgrade);
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: /I understand Premium/ }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      );
       await waitFor(() =>
-        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual"),
+        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual", true),
       );
       expect(nav.target).toBe("https://checkout.stripe.test/session-1");
 
       fireEvent.click(sequentialUpgrade);
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: /I understand Premium/ }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      );
       await waitFor(() =>
         expect(vi.mocked(startCheckout)).toHaveBeenCalledTimes(2),
       );
@@ -1082,6 +1094,12 @@ describe("SendPage upgrade notices (#151)", () => {
         screen.getByRole("button", { name: "Add another signer" }),
       );
       fireEvent.click(screen.getByRole("button", { name: "Upgrade" }));
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: /I understand Premium/ }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      );
       await waitFor(() =>
         expect(vi.mocked(startCheckout)).toHaveBeenCalledTimes(3),
       );

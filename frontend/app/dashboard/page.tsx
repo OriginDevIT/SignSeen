@@ -113,10 +113,16 @@ export default function DashboardPage() {
     })();
   }, [router]);
 
-  const upgrade = async (plan: "monthly" | "annual" = "monthly") => {
+  const upgrade = async (
+    plan: "monthly" | "annual" = "monthly",
+    autoRenewalAcknowledged = false,
+  ) => {
     setBillingMsg("");
     try {
-      window.location.href = await startCheckout(plan);
+      window.location.href = await startCheckout(
+        plan,
+        autoRenewalAcknowledged,
+      );
     } catch (err) {
       setBillingMsg(err instanceof Error ? err.message : "Checkout failed");
     }
@@ -186,7 +192,10 @@ export default function DashboardPage() {
           document is still pending. You can still start a draft (drafts
           don&apos;t count toward the limit); the limit applies when you
           send, once the pending document has been signed or expires, or{" "}
-          <UpgradeAction loggedIn onUpgrade={() => upgrade("annual")}>
+          <UpgradeAction
+            loggedIn
+            onUpgrade={(ack) => upgrade("annual", ack)}
+          >
             upgrade to premium
           </UpgradeAction>{" "}
           to send more now.

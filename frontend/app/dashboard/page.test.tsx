@@ -308,8 +308,18 @@ describe("DashboardPage upgrade notices (#151)", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "upgrade to premium" }),
       );
+      // Auto-renewal acknowledgment (#432) gates payment.
+      expect(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      ).toHaveProperty("disabled", true);
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: /I understand Premium/ }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue to payment" }),
+      );
       await waitFor(() =>
-        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual"),
+        expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual", true),
       );
       expect(navigatedTo).toBe("https://checkout.stripe.test/session-1");
 

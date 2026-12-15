@@ -1325,10 +1325,16 @@ export function listWebhookDeliveries(
 
 export async function startCheckout(
   plan: "monthly" | "annual" = "annual",
+  autoRenewalAcknowledged = false,
 ): Promise<string> {
+  // The acknowledgment (#432) rides on the wire exactly as the
+  // server checks it: no checkout session without true.
   const { url } = await req<{ url: string }>("/api/billing/checkout/", {
     method: "POST",
-    body: JSON.stringify({ plan }),
+    body: JSON.stringify({
+      plan,
+      auto_renewal_acknowledged: autoRenewalAcknowledged,
+    }),
   });
   return url;
 }

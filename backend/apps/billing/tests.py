@@ -52,7 +52,11 @@ def test_checkout_creates_customer_and_session():
     ) as create_session:
         create_cust.return_value = mock.Mock(id="cus_123")
         create_session.return_value = mock.Mock(url="https://checkout.stripe/x")
-        response = client.post("/api/billing/checkout/")
+        response = client.post(
+            "/api/billing/checkout/",
+            {"auto_renewal_acknowledged": True},
+            format="json",
+        )
     assert response.status_code == 200
     assert response.json()["url"] == "https://checkout.stripe/x"
     account.refresh_from_db()
@@ -143,12 +147,16 @@ def test_webhook_accepts_real_signed_event():
         f"{ts}.{payload}".encode(),
         hashlib.sha256,
     ).hexdigest()
-    response = Client().post(
-        "/api/billing/webhook/",
-        data=payload,
-        content_type="application/json",
-        HTTP_STRIPE_SIGNATURE=f"t={ts},v1={sig}",
-    )
+    with mock.patch(
+        "apps.billing.views.stripe.Subscription.retrieve",
+        return_value={"current_period_end": int(time.time()) + 86400},
+    ):
+        response = Client().post(
+            "/api/billing/webhook/",
+            data=payload,
+            content_type="application/json",
+            HTTP_STRIPE_SIGNATURE=f"t={ts},v1={sig}",
+        )
     assert response.status_code == 200
     account.refresh_from_db()
     assert account.tier == Account.Tier.PREMIUM
@@ -237,7 +245,9 @@ def test_checkout_annual_plan_uses_annual_price():
         create_cust.return_value = mock.Mock(id="cus_123")
         create_session.return_value = mock.Mock(url="https://checkout.stripe/x")
         response = client.post(
-            "/api/billing/checkout/", {"plan": "annual"}, format="json"
+            "/api/billing/checkout/",
+            {"plan": "annual", "auto_renewal_acknowledged": True},
+            format="json",
         )
     assert response.status_code == 200
     line_items = create_session.call_args.kwargs["line_items"]

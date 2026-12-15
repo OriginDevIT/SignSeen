@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import HomeHeader from "../../components/HomeHeader";
 import FileInput from "../../components/FileInput";
 import UpgradeAction from "../../components/UpgradeAction";
+import AutoRenewalAcknowledgment from "../../components/AutoRenewalAcknowledgment";
 import {
   ApiError,
   WEBHOOK_EVENT_TYPES,
@@ -82,6 +83,10 @@ export default function AccountPage() {
   const [error, setError] = useState("");
   const [billingMsg, setBillingMsg] = useState("");
   const [busyBilling, setBusyBilling] = useState(false);
+  // Auto-renewal acknowledgment (#432) for the plan buttons below:
+  // unchecked by default. Inline upgrade links collect their own
+  // acknowledgment in the UpgradeAction dialog.
+  const [renewalAcknowledged, setRenewalAcknowledged] = useState(false);
   const [branding, setBranding] = useState<BrandingInfo | null>(null);
   const [brandName, setBrandName] = useState("");
   const [brandColor, setBrandColor] = useState("");
@@ -163,11 +168,17 @@ export default function AccountPage() {
     })();
   }, [router]);
 
-  const upgrade = async (plan: "monthly" | "annual" = "monthly") => {
+  const upgrade = async (
+    plan: "monthly" | "annual" = "monthly",
+    autoRenewalAcknowledged = renewalAcknowledged,
+  ) => {
     setBillingMsg("");
     setBusyBilling(true);
     try {
-      window.location.href = await startCheckout(plan);
+      window.location.href = await startCheckout(
+        plan,
+        autoRenewalAcknowledged,
+      );
     } catch (err) {
       setBillingMsg(err instanceof Error ? err.message : "Checkout failed");
       setBusyBilling(false);
@@ -466,14 +477,14 @@ export default function AccountPage() {
             <>
               <button
                 onClick={() => upgrade("annual")}
-                disabled={busyBilling}
+                disabled={busyBilling || !renewalAcknowledged}
                 style={button}
               >
                 {busyBilling ? "…" : "Premium - $50/yr - Save $10/yr"}
               </button>
               <button
                 onClick={() => upgrade("monthly")}
-                disabled={busyBilling}
+                disabled={busyBilling || !renewalAcknowledged}
                 style={ghost}
               >
                 {busyBilling ? "…" : "Premium - $5/mo"}
@@ -481,6 +492,25 @@ export default function AccountPage() {
             </>
           )}
         </div>
+        {!dash.is_premium && account.billing_status !== "suspended" && (
+          <div style={{ marginTop: "0.75rem" }}>
+            <AutoRenewalAcknowledgment
+              plan="both"
+              checked={renewalAcknowledged}
+              onChange={setRenewalAcknowledged}
+            />
+          </div>
+        )}
+        {dash.is_premium && (
+          <p style={{ margin: "0.75rem 0 0", opacity: 0.75 }}>
+            Your Premium subscription renews automatically until you
+            cancel. You can cancel online at any time: Manage billing
+            opens the billing portal, where cancelling stops future
+            renewals and Premium continues until the end of the
+            current paid period. Except where required by law,
+            payments are non-refundable.
+          </p>
+        )}
         {account.billing_status === "suspended" && (
           <p style={{ color: "#b91c1c", margin: "0.75rem 0 0" }}>
             Premium is suspended - a payment failed. Update your payment
@@ -566,7 +596,10 @@ export default function AccountPage() {
           {!dash.is_premium && (
             <>
               {" Premium feature - "}
-              <UpgradeAction loggedIn onUpgrade={() => upgrade("annual")}>
+              <UpgradeAction
+                loggedIn
+                onUpgrade={(ack) => upgrade("annual", ack)}
+              >
                 upgrade
               </UpgradeAction>
               {" to enable it."}

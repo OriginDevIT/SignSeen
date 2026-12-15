@@ -31,6 +31,10 @@ async function fillAndSubmit() {
     screen.getByPlaceholderText("Password (10+ characters)"),
     { target: { value: "password-123" } },
   );
+  const ack = screen.queryByRole("checkbox", {
+    name: /I understand Premium/,
+  });
+  if (ack) fireEvent.click(ack);
   fireEvent.click(
     screen.getByRole("checkbox", { name: /I agree to the/ }),
   );
@@ -110,7 +114,7 @@ describe("SignupPage plan choice (#173)", () => {
     await fillAndSubmit();
 
     await waitFor(() =>
-      expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual"),
+      expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("annual", true),
     );
     expect(navigatedTo).toBe("https://checkout.stripe.test/session-1");
   });
@@ -124,7 +128,7 @@ describe("SignupPage plan choice (#173)", () => {
     await fillAndSubmit();
 
     await waitFor(() =>
-      expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("monthly"),
+      expect(vi.mocked(startCheckout)).toHaveBeenCalledWith("monthly", true),
     );
     expect(navigatedTo).toBe("https://checkout.stripe.test/session-1");
   });
@@ -168,8 +172,52 @@ describe("SignupPage plan choice (#173)", () => {
   });
 });
 
+describe("SignupPage auto-renewal acknowledgment (#432)", () => {
+  afterEach(() => cleanup());
+
+  it("premium starts unchecked and blocked; free needs no renewal acknowledgment", () => {
+    render(<SignupPage />);
+    const renewalBox = screen.getByRole("checkbox", {
+      name: /I understand Premium is \$50\/year and renews automatically/,
+    });
+    const termsBox = screen.getByRole("checkbox", {
+      name: /I agree to the/,
+    });
+    expect(renewalBox).toHaveProperty("checked", false);
+    expect(termsBox).toHaveProperty("checked", false);
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", true);
+
+    fireEvent.click(termsBox);
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", true);
+
+    fireEvent.click(renewalBox);
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", false);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Free" }));
+    expect(
+      screen.queryByRole("checkbox", { name: /I understand Premium/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Create account" }),
+    ).toHaveProperty("disabled", false);
+  });
+});
+
 describe("SignupPage Terms acknowledgment (#439)", () => {
   afterEach(() => cleanup());
+
   it("starts unchecked, blocks submit, and gates Google until checked", () => {
     render(<SignupPage />);
     const box = screen.getByRole("checkbox", { name: /I agree to the/ });
@@ -188,13 +236,22 @@ describe("SignupPage Terms acknowledgment (#439)", () => {
     fireEvent.click(box);
     expect(box).toHaveProperty("checked", true);
     expect(
+      screen.queryByText(/Check the Terms of Service and Privacy Policy box/),
+    ).toBeNull();
+    // Premium also requires the auto-renewal acknowledgment.
+    expect(
+      screen.getByRole("button", {
+        name: "Create account and continue to payment",
+      }),
+    ).toHaveProperty("disabled", true);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I understand Premium/ }),
+    );
+    expect(
       screen.getByRole("button", {
         name: "Create account and continue to payment",
       }),
     ).toHaveProperty("disabled", false);
-    expect(
-      screen.queryByText(/Check the Terms of Service and Privacy Policy box/),
-    ).toBeNull();
   });
 });
 
