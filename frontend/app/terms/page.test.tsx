@@ -38,6 +38,46 @@ describe("TermsPage summary and contents (#189)", () => {
   });
 });
 
+describe("TermsPage liability cap and release (#431)", () => {
+  it("caps aggregate liability at amounts paid in the last 12 months", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "WILL NOT EXCEED THE TOTAL AMOUNTS YOU PAID US FOR THE SERVICE DURING THE 12 MONTHS IMMEDIATELY BEFORE THE EVENT GIVING RISE TO THE CLAIM",
+    );
+    expect(html).toContain(
+      "IF YOU PAID NOTHING FOR THE SERVICE DURING THAT 12-MONTH PERIOD, OUR TOTAL AGGREGATE LIABILITY IS ZERO",
+    );
+  });
+
+  it("excepts fraud, willful misconduct, and liability that cannot be limited by law", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain(
+      "THE LIMITS AND EXCLUSIONS IN THIS SECTION DO NOT APPLY TO LIABILITY FOR FRAUD OR WILLFUL MISCONDUCT, OR TO ANY LIABILITY THAT CANNOT BE LIMITED OR EXCLUDED BY LAW",
+    );
+    expect(html).toContain(
+      "THIS RELEASE DOES NOT APPLY TO LIABILITY FOR FRAUD OR WILLFUL MISCONDUCT, OR TO ANY LIABILITY THAT CANNOT BE RELEASED OR LIMITED BY LAW",
+    );
+  });
+
+  it("scopes the release to sender and signer disputes, signature validity, document loss, service failure, and audit-record reliance", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).toContain("ANY DISPUTE BETWEEN A SENDER AND A SIGNER");
+    expect(html).toContain("THE VALIDITY OR ENFORCEABILITY OF ANY SIGNATURE");
+    expect(html).toContain("THE LOSS OR UNAVAILABILITY OF ANY DOCUMENT");
+    expect(html).toContain("ANY INTERRUPTION, SUSPENSION, OR FAILURE OF THE SERVICE");
+    expect(html).toContain("RELIANCE ON THE AUDIT RECORD");
+  });
+
+  it("has no absolute or no-carve-out rhetoric and no arbitration or class-action waiver", () => {
+    const html = renderToString(<TermsPage />).replace(/\s+/g, " ");
+    expect(html).not.toContain("THIS LIMIT IS ABSOLUTE");
+    expect(html).not.toContain("NO CARVE-OUT");
+    expect(html.toLowerCase()).not.toContain("arbitration");
+    expect(html.toLowerCase()).not.toContain("class action");
+    expect(html.toLowerCase()).not.toContain("class-action");
+  });
+});
+
 describe("TermsPage tracking disclosure (#433)", () => {
   it("says tracking details are sender-only and a bare link shows none", () => {
     const html = renderToString(<TermsPage />);
