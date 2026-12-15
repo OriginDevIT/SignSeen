@@ -16,6 +16,10 @@ the callers above, so a plain browser download link works without
 headers while the link itself stays unguessable and short-lived.
 """
 
+import os
+import shutil
+
+from django.conf import settings
 from django.core import signing
 
 DOWNLOAD_TOKEN_SALT = "signseen.document-file-download"
@@ -28,6 +32,18 @@ PHOTO = "photo"
 SIGNATURE = "signature"
 DOCUMENT_FILE_KINDS = (ORIGINAL, SIGNED)
 EVIDENCE_KINDS = (PHOTO, SIGNATURE)
+
+
+def delete_session_evidence_files(session_ids) -> None:
+    """Remove stored evidence images (witness photo, signature) for
+    the given sessions. Called when the owning document is deleted,
+    purged, or removed with its owner's account, so the witness
+    photo's retention stays tied to the signing record instead of
+    outliving it as an orphaned file. Missing directories are fine.
+    """
+    for session_id in session_ids:
+        path = os.path.join(settings.MEDIA_ROOT, "sessions", str(session_id))
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def make_download_token(document_id, kind, session_id=None) -> str:

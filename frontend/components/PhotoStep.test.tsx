@@ -42,6 +42,22 @@ describe("PhotoStep", () => {
     vi.useRealTimers();
   });
 
+  it("shows the plain photo-processing and retention notice (#430)", () => {
+    renderStep();
+    expect(
+      screen.getByText(/No facial recognition or other biometric analysis/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/stamped into the signed PDF delivered to the parties/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/kept for as long as that record is kept/)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/already delivered cannot be recalled/)
+    ).toBeTruthy();
+  });
+
   it("offers skip when the photo is optional (default)", () => {
     renderStep();
     const submit = screen.getByRole("button", {

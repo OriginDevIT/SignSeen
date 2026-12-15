@@ -55,6 +55,7 @@ from .file_access import (
     ORIGINAL,
     PHOTO,
     SIGNED,
+    delete_session_evidence_files,
     download_token_valid,
     user_has_file_access,
 )
@@ -755,6 +756,7 @@ def document_detail(request, doc_id):
             doc.original_file.delete(save=False)
         if doc.signed_file:
             doc.signed_file.delete(save=False)
+        delete_session_evidence_files(doc.sessions.values_list("id", flat=True))
         doc.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 

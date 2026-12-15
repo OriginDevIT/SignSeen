@@ -32,6 +32,9 @@ from apps.core.authentication import issue_token
 from apps.core.client_ip import client_ip
 from apps.core.security_log import log_security_event
 from apps.signing.file_access import brand_logo_url as _brand_logo_url
+from apps.signing.file_access import (
+    delete_session_evidence_files as _delete_session_evidence_files,
+)
 
 from .google_auth import verify_google_id_token
 from .legal_versions import PRIVACY_VERSION, TERMS_VERSION
@@ -640,6 +643,7 @@ def _delete_owned_documents(account: Account) -> None:
             doc.original_file.delete(save=False)
         if doc.signed_file:
             doc.signed_file.delete(save=False)
+        _delete_session_evidence_files(doc.sessions.values_list("id", flat=True))
         doc.delete()
     if account.brand_logo:
         account.brand_logo.delete(save=False)
