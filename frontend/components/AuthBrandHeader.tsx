@@ -7,12 +7,17 @@ export default function AuthBrandHeader() {
       <a
         href="/"
         style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.6rem",
           fontWeight: 800,
           fontSize: "1.5rem",
           color: "#111827",
           textDecoration: "none",
         }}
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.svg" alt="" width={44} height={44} />
         SignSeen
       </a>
     </header>

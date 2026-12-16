@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   title: "SignSeen - Signed. Seen. Sealed.",
   description:
     "Open-source electronic signature with a photographic witness.",
+  icons: { icon: "/icon.svg" },
 };
 
 export default function RootLayout({
@@ -14,7 +15,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body style={{ fontFamily: "system-ui, sans-serif", margin: 0 }}>
+      <body
+        style={{
+          fontFamily: "system-ui, sans-serif",
+          margin: 0,
+          background: "#faf6ee",
+          color: "#111827",
+        }}
+      >
         {children}
         {/* Discreet attribution (#48): the link's TEXT is transparent -
             matching any background - until hovered, fading in/out over

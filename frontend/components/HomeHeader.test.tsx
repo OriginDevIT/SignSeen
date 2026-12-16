@@ -58,8 +58,12 @@ describe("HomeHeader", () => {
     expect(html).not.toContain('href="/dashboard"');
     // The non-auth navigation still renders on the first render.
     expect(html).toContain('href="/"');
-    expect(html).toContain(">SignSeen</a>");
+    expect(html).toContain("SignSeen</a>");
+    expect(html).toContain('src="/logo.svg"');
     expect(html).toContain('href="/send"');
+    // The header wraps instead of overflowing a 360px phone (#459):
+    // logo + wordmark + nav no longer fit one row at that width.
+    expect(html).toContain("flex-wrap:wrap");
   });
 
   it("server render is identical with a token stored (no hydration mismatch)", () => {
