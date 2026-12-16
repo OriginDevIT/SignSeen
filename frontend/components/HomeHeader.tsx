@@ -31,19 +31,25 @@ export default function HomeHeader() {
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
-        gap: "1rem",
+        flexWrap: "wrap",
+        gap: "0.5rem 1rem",
         padding: "1rem 0 0",
       }}
     >
       <a
         href="/"
         style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.5rem",
           fontWeight: 800,
           fontSize: "1.25rem",
           color: "#111827",
           textDecoration: "none",
         }}
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.svg" alt="" width={36} height={36} />
         SignSeen
       </a>
       <nav style={{ display: "flex", gap: "1rem", alignItems: "center" }}>

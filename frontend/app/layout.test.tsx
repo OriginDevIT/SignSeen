@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 
-import RootLayout from "./layout";
+import RootLayout, { metadata } from "./layout";
 
 afterEach(() => {
   cleanup();
@@ -27,5 +28,17 @@ describe("Site footer (#277)", () => {
     expect(
       screen.getByRole("link", { name: "Privacy" }).getAttribute("href")
     ).toBe("/privacy");
+  });
+});
+
+describe("Site background and icon (#459)", () => {
+  it("uses the cream paper background and the seal favicon", () => {
+    const html = renderToString(
+      <RootLayout>
+        <p>child</p>
+      </RootLayout>
+    );
+    expect(html).toContain("background:#faf6ee");
+    expect(metadata.icons).toEqual({ icon: "/icon.svg" });
   });
 });
