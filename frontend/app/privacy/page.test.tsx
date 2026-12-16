@@ -112,3 +112,25 @@ describe("Privacy page witness-photo disclosure (#430)", () => {
     );
   });
 });
+
+describe("Privacy page roles, region, and rights (#440)", () => {
+  it("states processor and controller roles and the DPA path", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("we act as their processor (service provider)");
+    expect(html).toContain("we act as the controller (business)");
+    expect(html).toContain("data processing agreement");
+  });
+
+  it("names the United States storage region and transfers", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("stores its data in the United States");
+    expect(html).toContain("transferred to and processed in the United States");
+  });
+
+  it("states jurisdiction rights and that data is not sold", () => {
+    const html = renderToString(<PrivacyPage />).replace(/\s+/g, " ");
+    expect(html).toContain("Jurisdiction-specific rights");
+    expect(html).toContain("We do not sell personal information");
+    expect(html).toContain("not be discriminated against");
+  });
+});
