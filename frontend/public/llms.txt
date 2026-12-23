@@ -98,7 +98,7 @@
 
 - Chat assistant on the site (first line of support), backed by email
   follow-up.
-- Email: support@getsignseen.com
+- Email: hello@support.getsignseen.com
 
 ## Links
 
