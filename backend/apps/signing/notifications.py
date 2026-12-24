@@ -15,6 +15,13 @@ from .models import Document
 log = logging.getLogger(__name__)
 
 
+def _asked_to_sign(session) -> str:
+    """Opening clause for signer-facing mail, grammatical with or
+    without a signer name."""
+    name = (session.signer_name or "").strip()
+    return f"{name}, you are asked to sign" if name else "You are asked to sign"
+
+
 def _brand_name(document) -> str:
     """The owning account's brand name, or "" for SignSeen defaults."""
     owner = document.owner
@@ -189,7 +196,7 @@ def send_signing_reminder(document, session, milestone: str) -> bool:
     signing_url = f"{settings.FRONTEND_URL}/s/{session.token}"
     days = dict(REMINDER_MILESTONES)[milestone]
     body = (
-        f"{session.signer_name or 'You'} are asked to sign "
+        f"{_asked_to_sign(session)} "
         f'"{document.title}" by {deadline}.\n\n'
         f"Your signing link: {signing_url}\n\n"
         f"This is a reminder sent {days} day{'s' if days != 1 else ''} "
@@ -238,7 +245,7 @@ def send_signer_invite(document, session) -> None:
         else ""
     )
     body = (
-        f"{session.signer_name or 'You'} are asked to sign "
+        f"{_asked_to_sign(session)} "
         f'"{document.title}".\n\n'
         f"{deadline_note}"
         f"Your signing link: {signing_url}\n"
