@@ -14,8 +14,8 @@ export default function SupportEmail({ link = false }: { link?: boolean }) {
     <span
       dangerouslySetInnerHTML={{
         __html: link
-          ? '<!--email_off--><a href="mailto:support@getsignseen.com">support@getsignseen.com</a><!--/email_off-->'
-          : "<!--email_off-->support@getsignseen.com<!--/email_off-->",
+          ? '<!--email_off--><a href="mailto:hello@support.getsignseen.com">hello@support.getsignseen.com</a><!--/email_off-->'
+          : "<!--email_off-->hello@support.getsignseen.com<!--/email_off-->",
       }}
     />
   );
